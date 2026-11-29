@@ -1,4 +1,5 @@
 import os
+import sys
 import csv
 import re
 import asyncio
@@ -23,6 +24,9 @@ from aiogram.types import (
     InlineKeyboardMarkup,
     InlineKeyboardButton,
     FSInputFile,
+    WebAppInfo,
+    MenuButtonWebApp,
+    MenuButtonDefault,
 )
 from aiogram.utils.keyboard import InlineKeyboardBuilder
 
@@ -68,6 +72,11 @@ ADMIN_IDS = [int(x.strip()) for x in ADMIN_IDS_RAW.split(",") if x.strip().isdig
 
 FACEBOOK_URL = "https://www.facebook.com/share/1E4ZVePTh4/"
 INSTAGRAM_URL = "https://www.instagram.com/pedagogikmahorat"
+
+# Telegram Mini App: WEBAPP_URL berilmasa Railway public domeni ishlatiladi
+_railway_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
+WEBAPP_URL = (os.getenv("WEBAPP_URL", "").strip() or (f"https://{_railway_domain}" if _railway_domain else "")).rstrip("/")
+WEBAPP_PORT = int(os.getenv("PORT", "8080"))
 
 DATA_DIR = os.getenv("DATA_DIR", "/app/data")
 os.makedirs(DATA_DIR, exist_ok=True)
@@ -1069,6 +1078,13 @@ def get_welcome_text(user_id: int) -> str:
     )
 
 def get_home_text(user_id: int) -> str:
+    if WEBAPP_URL:
+        return tr(
+            user_id,
+            "🏠 <b>Bosh menyu</b>\n\n"
+            "📱 <b>Ilovani ochish</b> tugmasi orqali ovoz berish, natijalar va murojaatlar "
+            "bitta qulay oynada.\n\nYoki kerakli bo'limni shu yerda tanlang:"
+        )
     return tr(user_id, "🏠 <b>Bosh menyu</b>\n\nKerakli bo'limni tanlang:")
 
 def get_help_text(user_id: int) -> str:
@@ -1877,8 +1893,16 @@ def get_settings_text(user_id: int) -> str:
 # =========================
 # KEYBOARDS
 # =========================
+def webapp_button(user_id: int) -> Optional[InlineKeyboardButton]:
+    if not WEBAPP_URL:
+        return None
+    return InlineKeyboardButton(text=tr(user_id, "📱 Ilovani ochish"), web_app=WebAppInfo(url=WEBAPP_URL))
+
+
 def subscription_keyboard(user_id: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
+    if (btn := webapp_button(user_id)):
+        kb.row(btn)
     kb.row(InlineKeyboardButton(text="📸 Instagram", url=INSTAGRAM_URL))
     kb.row(InlineKeyboardButton(text="📘 Facebook", url=FACEBOOK_URL))
     kb.row(InlineKeyboardButton(text="📢 Telegram", url=CHANNEL_URL))
@@ -1888,6 +1912,8 @@ def subscription_keyboard(user_id: int) -> InlineKeyboardMarkup:
 
 def home_keyboard(user_id: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
+    if (btn := webapp_button(user_id)):
+        kb.row(btn)
     if has_access(user_id):
         kb.row(InlineKeyboardButton(text=tr(user_id, "🗳 Ovoz berish"), callback_data="go_vote_panel"))
         kb.row(InlineKeyboardButton(text=tr(user_id, "📊 Natijalar"), callback_data="show_results_menu_user"))
@@ -4018,10 +4044,39 @@ async def text_handler(message: Message):
 # =========================
 # MAIN
 # =========================
+WEB_RUNNER = None
+
+
+async def setup_webapp() -> None:
+    """Mini App web serverini ishga tushiradi va bot menyusiga tugma qo'yadi."""
+    global WEB_RUNNER
+    from webapp import start_web_server
+
+    bot_username = ""
+    try:
+        bot_username = (await bot.get_me()).username or ""
+    except Exception as e:
+        logging.warning("get_me xatosi: %s", e)
+    WEB_RUNNER = await start_web_server(sys.modules[__name__], WEBAPP_PORT, bot_username)
+
+    try:
+        if WEBAPP_URL:
+            await bot.set_chat_menu_button(
+                menu_button=MenuButtonWebApp(text="Ilova", web_app=WebAppInfo(url=WEBAPP_URL))
+            )
+            logging.info("Mini App menyu tugmasi o'rnatildi: %s", WEBAPP_URL)
+        else:
+            await bot.set_chat_menu_button(menu_button=MenuButtonDefault())
+            logging.warning("WEBAPP_URL topilmadi: Mini App tugmalari ko'rsatilmaydi.")
+    except Exception as e:
+        logging.warning("Menyu tugmasini o'rnatib bo'lmadi: %s", e)
+
+
 async def on_startup():
     await init_pool(DATABASE_URL, min_size=5, max_size=20, command_timeout=30)
     await asyncio.to_thread(init_db)
     asyncio.create_task(auto_voting_scheduler())
+    await setup_webapp()
     logging.info("Bot ishga tushdi. PostgreSQL asyncpg pool, cache va indexes tayyor.")
 
 
@@ -4030,6 +4085,8 @@ async def main():
     try:
         await dp.start_polling(bot)
     finally:
+        if WEB_RUNNER is not None:
+            await WEB_RUNNER.cleanup()
         await close_pool()
 
 if __name__ == "__main__":
