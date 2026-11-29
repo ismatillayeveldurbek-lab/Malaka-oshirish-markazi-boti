@@ -182,7 +182,7 @@
     render();
   }
   function back() {
-    closeSheet();
+    if (S.sheetCancel) { S.sheetCancel(); return; }
     if (S.stack.length > 1) {
       S.stack.pop();
       render(true);
@@ -254,11 +254,10 @@
     const scroll = window.scrollY;
     S.mainHandler = null;
     const html = screen.view(cur.params);
-    const backLink = !hasBack && S.stack.length > 1
-      ? `<button class="link-btn" data-act="back" style="margin:0 0 10px 2px">‹ ${t('Orqaga')}</button>` : '';
-    app.innerHTML = `<div class="screen ${isBack ? 'back' : ''}${keepScroll ? ' keep' : ''}">${backLink}${html}</div>`;
+    const navbar = S.stack.length > 1 ? navbarView(SCREEN_TITLES[cur.name] || '') : '';
+    app.innerHTML = `${navbar}<div class="screen ${isBack ? 'back' : ''}${keepScroll ? ' keep' : ''}">${html}</div>`;
     if (keepScroll) {
-      app.firstElementChild.style.animation = 'none';
+      app.querySelector('.screen').style.animation = 'none';
       window.scrollTo(0, scroll);
     } else {
       window.scrollTo(0, 0);
@@ -267,12 +266,14 @@
       if (S.stack.length > 1) tg.BackButton.show(); else tg.BackButton.hide();
     }
     setMain(null);
+    updateFsUi();
+    onScroll();
     if (screen.mount) screen.mount(cur.params, rid);
   }
   const alive = (rid) => rid === S.renderId;
 
   // ---------- sheet (prompt) ----------
-  function closeSheet() { sheetRoot.innerHTML = ''; }
+  function closeSheet() { sheetRoot.innerHTML = ''; S.sheetCancel = null; }
   function sheetPrompt({ title, value, placeholder, okText, type, hint }) {
     return new Promise((resolve) => {
       sheetRoot.innerHTML = `
@@ -292,6 +293,7 @@
       const input = sheetRoot.querySelector('#sheet-input');
       setTimeout(() => { input.focus(); input.select && input.select(); }, 60);
       const done = (v) => { closeSheet(); resolve(v); };
+      S.sheetCancel = () => done(null);
       sheetRoot.querySelector('[data-sheet="ok"]').onclick = () => done(input.value.trim());
       sheetRoot.querySelector('[data-sheet="cancel"]').onclick = () => done(null);
       sheetRoot.querySelector('.sheet-backdrop').onclick = (e) => { if (e.target.hasAttribute('data-close')) done(null); };
@@ -316,6 +318,7 @@
             <button class="btn secondary" style="margin-top:12px" data-i="-1">${t('Yopish')}</button>
           </div>
         </div>`;
+      S.sheetCancel = () => { closeSheet(); resolve(null); };
       sheetRoot.querySelectorAll('[data-i]').forEach((el) => {
         el.onclick = () => { const i = Number(el.dataset.i); closeSheet(); resolve(i >= 0 ? items[i].value : null); };
       });
@@ -323,12 +326,96 @@
     });
   }
 
+  // ---------- to'liq ekran ----------
+  const FS_KEY = 'pmm_fullscreen';
+  const tgFs = () => !!(tg && initData && ver('8.0') && typeof tg.requestFullscreen === 'function');
+  const docFs = () => !!(document.fullscreenEnabled && document.documentElement.requestFullscreen);
+  const fsSupported = () => tgFs() || docFs();
+  const isFs = () => (tgFs() ? !!tg.isFullscreen : !!document.fullscreenElement);
+  const isMobile = () => !!(tg && /^(ios|android|android_x)$/.test(tg.platform || ''));
+  function fsPref() {
+    try {
+      const v = localStorage.getItem(FS_KEY);
+      if (v === '1' || v === '0') return v === '1';
+    } catch (_) { /* ignore */ }
+    return isMobile();
+  }
+  function saveFsPref(on) {
+    try { localStorage.setItem(FS_KEY, on ? '1' : '0'); } catch (_) { /* ignore */ }
+  }
+  let fsByUser = false;
+  function fsFailed(reason) {
+    if (reason === 'ALREADY_FULLSCREEN') { updateFsUi(); return; }
+    if (fsByUser) { hap('error'); toast('Qurilmangiz to\'liq ekran rejimini qo\'llab-quvvatlamaydi', 'error'); }
+    fsByUser = false;
+    updateFsUi();
+  }
+  function setFullscreen(on, byUser) {
+    fsByUser = !!byUser;
+    if (byUser) { hap('light'); saveFsPref(on); }
+    if (!fsSupported()) { fsFailed('UNSUPPORTED'); return; }
+    try {
+      if (tgFs()) {
+        if (on) tg.requestFullscreen(); else tg.exitFullscreen();
+      } else if (on) {
+        const pr = document.documentElement.requestFullscreen();
+        if (pr && pr.catch) pr.catch(() => fsFailed('UNSUPPORTED'));
+      } else if (document.fullscreenElement) {
+        const pr = document.exitFullscreen();
+        if (pr && pr.catch) pr.catch(() => {});
+      }
+    } catch (_) {
+      fsFailed('UNSUPPORTED');
+    }
+  }
+  const FS_ENTER = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg>';
+  const FS_EXIT = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5"/></svg>';
+  function fsButton() {
+    if (!fsSupported()) return '';
+    const on = isFs();
+    const label = t(on ? 'To\'liq ekrandan chiqish' : 'To\'liq ekran');
+    return `<button class="icon-btn fs-btn" data-act="fullscreen" aria-label="${label}" title="${label}">${on ? FS_EXIT : FS_ENTER}</button>`;
+  }
+  function updateFsUi() {
+    const on = fsSupported() && isFs();
+    document.documentElement.classList.toggle('is-fs', on);
+    const label = T(on ? 'To\'liq ekrandan chiqish' : 'To\'liq ekran');
+    document.querySelectorAll('[data-act="fullscreen"]').forEach((b) => {
+      b.innerHTML = on ? FS_EXIT : FS_ENTER;
+      b.setAttribute('aria-label', label);
+      b.title = label;
+    });
+    const sw = document.getElementById('sw-fs');
+    if (sw) sw.checked = on;
+  }
+
+  // ---------- navigatsiya paneli ----------
+  const SCREEN_TITLES = {
+    vote_subjects: 'Ovoz berish', vote_teachers: 'Ovoz berish', vote_confirm: 'Tasdiqlash',
+    vote_done: 'Ovoz qabul qilindi', results: 'Natijalar', top: 'TOP 10', complaint: 'Murojaatlar',
+    complaint_form: 'Murojaat', settings: 'Sozlamalar', admin: 'Admin panel', gate: 'Obuna',
+  };
+  const BACK_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
+  function navbarView(title) {
+    return `<div class="navbar">
+      <button class="nav-back" data-act="back" aria-label="${t('Orqaga')}">${BACK_ICON}<span>${t('Orqaga')}</span></button>
+      <span class="nav-title ellipsis">${t(title)}</span>
+      <span class="nav-right">${fsButton()}</span>
+    </div>`;
+  }
+  function onScroll() {
+    document.documentElement.classList.toggle('scrolled', window.scrollY > 36);
+  }
+  window.addEventListener('scroll', onScroll, { passive: true });
+
   // ---------- shared views ----------
-  function votingPill(v) {
+  function votingPill(v, compact) {
     if (!v) return '';
+    const title = t(v.open ? 'Ovoz berish ochiq' : 'Ovoz berish yopiq');
+    const label = compact ? t(v.open ? 'Ochiq' : 'Yopiq') : title;
     return v.open
-      ? `<span class="pill ok"><span class="dot"></span>${t('Ovoz berish ochiq')}</span>`
-      : `<span class="pill danger"><span class="dot"></span>${t('Ovoz berish yopiq')}</span>`;
+      ? `<span class="pill ok" title="${title}"><span class="dot"></span>${label}</span>`
+      : `<span class="pill danger" title="${title}"><span class="dot"></span>${label}</span>`;
   }
   function emptyView(icon, title, text) {
     return `<div class="empty"><div class="e-icon">${icon}</div><div class="title" style="font-weight:650;color:var(--text)">${t(title)}</div>${text ? `<div class="small" style="margin-top:4px">${t(text)}</div>` : ''}</div>`;
@@ -365,6 +452,7 @@
     view: () => {
       const ch = S.me.channel;
       return `
+        <div class="gate-top">${fsButton()}</div>
         <div class="center" style="padding:14px 0 6px">
           <div style="font-size:56px;animation:float 2.4s ease-in-out infinite">🎓</div>
           <div class="h1">${t('Xush kelibsiz!')}</div>
@@ -459,7 +547,8 @@
             <div class="hello">${t('Assalomu alaykum,')}</div>
             <div class="name ellipsis">${esc(T(firstName || me.user.name))}</div>
           </div>
-          ${votingPill(v)}
+          ${votingPill(v, true)}
+          ${fsButton()}
         </div>
         ${hero}
         <div class="stats" style="margin-top:10px">
@@ -979,12 +1068,24 @@
         <span class="grow" style="flex:1"><div class="title" style="font-weight:650">Кирилл</div><div class="muted small">Ўзбекча кирилл ёзуви</div></span>
         ${S.script === 'cyrillic' ? '<span class="pill ok">✓</span>' : ''}
       </button>
+      <div class="section-title">${t('Ekran')}</div>
+      <div class="list">
+        <div class="row">
+          <span class="icon-box">${FS_ENTER}</span>
+          <span class="grow"><div class="title">${t('To\'liq ekran')}</div><div class="desc">${t(fsSupported() ? 'Ilova butun ekranni egallaydi. Tanlovingiz eslab qolinadi.' : 'Telegram ilovangizni yangilang — bu versiyada mavjud emas.')}</div></span>
+          <label class="switch"><input type="checkbox" id="sw-fs" ${isFs() ? 'checked' : ''} ${fsSupported() ? '' : 'disabled'} aria-label="${t('To\'liq ekran')}"><span></span></label>
+        </div>
+      </div>
       <div class="section-title">${t('Ma\'lumot')}</div>
       <div class="list">
         <div class="row"><span class="icon-box">🪪</span><span class="grow"><div class="title">${t('Telegram ID')}</div><div class="desc">${esc(S.me.user.id)}</div></span></div>
         <button class="row tap" data-act="link" data-url="${esc(S.me.channel.url)}"><span class="icon-box">📢</span><span class="grow"><div class="title">${t(S.me.channel.title)}</div><div class="desc">${esc(S.me.channel.username)}</div></span><span class="chev">›</span></button>
       </div>
       <p class="footer-note">${t('Qashqadaryo viloyati Pedagogik mahorat markazi')}<br>${t('Mavzu Telegram sozlamalariga moslashadi')}</p>`,
+    mount: () => {
+      const sw = document.getElementById('sw-fs');
+      if (sw) sw.addEventListener('change', () => setFullscreen(sw.checked, true));
+    },
   };
 
   // =====================================================================
@@ -1305,7 +1406,8 @@
   // ACTIONS (event delegation)
   // =====================================================================
   const ACTIONS = {
-    back: () => back(),
+    back: () => { hap('light'); back(); },
+    fullscreen: () => setFullscreen(!isFs(), true),
     reload: () => boot(),
     go: (d) => {
       const params = {};
@@ -1496,12 +1598,24 @@
       if (ver('7.7') && tg.disableVerticalSwipes) tg.disableVerticalSwipes();
       if (hasBack) tg.BackButton.onClick(back);
       if (hasMain) tg.MainButton.onClick(() => { if (S.mainHandler) S.mainHandler(); });
-      tg.onEvent && tg.onEvent('themeChanged', () => render(false, true));
+      if (tg.onEvent) {
+        tg.onEvent('themeChanged', () => render(false, true));
+        tg.onEvent('fullscreenChanged', () => { fsByUser = false; updateFsUi(); });
+        tg.onEvent('fullscreenFailed', (e) => fsFailed(e && e.error));
+      }
     } catch (_) { /* ignore */ }
   }
 
+  document.addEventListener('fullscreenchange', updateFsUi);
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (S.sheetCancel) { e.preventDefault(); S.sheetCancel(); return; }
+    if (S.stack.length > 1 && !document.fullscreenElement) { e.preventDefault(); back(); }
+  });
+
   async function boot() {
     setupTelegram();
+    if (tgFs() && fsPref() && !isFs()) setFullscreen(true, false);
     if (!initData) {
       let bot = '';
       try { bot = (await (await fetch('/api/public')).json()).bot_username || ''; } catch (_) { /* ignore */ }

@@ -649,6 +649,7 @@ def create_web_app(core_module: ModuleType, bot_username: str = "") -> web.Appli
     app["bot_username"] = bot_username
     app.router.add_get("/", index)
     app.router.add_get("/health", health)
+    app.router.add_get("/favicon.ico", lambda request: web.Response(status=204))
     app.router.add_static("/static/", os.path.join(WEBAPP_DIR, "static"), append_version=False)
 
     app.router.add_get("/api/public", api_public)
