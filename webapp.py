@@ -173,6 +173,14 @@ def _my_vote(user_id: int) -> Optional[dict]:
     }
 
 
+def _channel_payload() -> dict:
+    return {
+        "username": core.get_channel_username(),
+        "title": core.get_channel_title(),
+        "url": core.get_channel_url(),
+    }
+
+
 def _voting_state() -> dict:
     return {
         "open": core.is_voting_open(),
@@ -199,11 +207,7 @@ def _me_payload(user: dict) -> dict:
         "voting": _voting_state(),
         "total_votes": core.get_total_votes(),
         "subjects": _subjects_payload(),
-        "links": {
-            "channel": core.CHANNEL_URL,
-            "instagram": core.INSTAGRAM_URL,
-            "facebook": core.FACEBOOK_URL,
-        },
+        "channel": _channel_payload(),
         "complaint_max_length": core.COMPLAINT_MAX_LENGTH,
     }
 
@@ -293,6 +297,7 @@ def _admin_overview() -> dict:
             for s in results["subjects"]
         ],
         "teachers_without_students": teachers_without_students,
+        "channel": _channel_payload(),
     }
 
 
@@ -498,6 +503,18 @@ async def api_admin_voting(request: web.Request) -> web.Response:
     return ok({"voting": state})
 
 
+async def api_admin_channel(request: web.Request) -> web.Response:
+    require_admin(_user_from_request(request))
+    body = await _json_body(request)
+    raw = str(body.get("channel", "")).strip()[:200]
+    username, info = await core.resolve_channel(raw)
+    if not username:
+        raise ApiError(400, "invalid_channel", info)
+    async with core.db_lock:
+        await _run(core.set_channel, username, info)
+    return ok({"channel": await _run(_channel_payload)})
+
+
 async def api_admin_complaints(request: web.Request) -> web.Response:
     require_admin(_user_from_request(request))
     ctype = request.query.get("type", "all")
@@ -645,6 +662,7 @@ def create_web_app(core_module: ModuleType, bot_username: str = "") -> web.Appli
 
     app.router.add_get("/api/admin/overview", api_admin_overview)
     app.router.add_post("/api/admin/voting", api_admin_voting)
+    app.router.add_post("/api/admin/channel", api_admin_channel)
     app.router.add_get("/api/admin/complaints", api_admin_complaints)
     app.router.add_post("/api/admin/complaint_delete", api_admin_complaint_delete)
     app.router.add_get("/api/admin/voters", api_admin_voters)

@@ -125,7 +125,7 @@
     toastEl.textContent = T(msg);
     toastEl.className = `toast show ${kind || ''}`;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { toastEl.className = 'toast'; }, 2600);
+    toastTimer = setTimeout(() => { toastEl.className = 'toast'; }, Math.min(7000, Math.max(2600, String(msg).length * 55)));
   }
 
   // ---------- API ----------
@@ -363,32 +363,22 @@
   // ----- Obuna sharti -----
   SCREENS.gate = {
     view: () => {
-      const L = S.me.links;
+      const ch = S.me.channel;
       return `
         <div class="center" style="padding:14px 0 6px">
           <div style="font-size:56px;animation:float 2.4s ease-in-out infinite">🎓</div>
           <div class="h1">${t('Xush kelibsiz!')}</div>
-          <p class="sub">${t('Qashqadaryo viloyati Pedagogik mahorat markazi. Ovoz berish uchun quyidagi qadamlarni bajaring.')}</p>
+          <p class="sub">${t('Qashqadaryo viloyati Pedagogik mahorat markazi. Ovoz berish uchun Telegram kanalimizga obuna bo\'ling.')}</p>
         </div>
-        <div class="list steps">
-          <button class="row tap" data-act="link" data-url="${esc(L.instagram)}">
-            <span class="step-num">1</span>
-            <span class="grow"><div class="title">📸 Instagram</div><div class="desc">${t('Sahifamizga obuna bo\'ling')}</div></span>
-            <span class="chev">›</span>
-          </button>
-          <button class="row tap" data-act="link" data-url="${esc(L.facebook)}">
-            <span class="step-num">2</span>
-            <span class="grow"><div class="title">📘 Facebook</div><div class="desc">${t('Sahifamizni kuzatib boring')}</div></span>
-            <span class="chev">›</span>
-          </button>
-          <button class="row tap" data-act="link" data-url="${esc(L.channel)}">
-            <span class="step-num">3</span>
-            <span class="grow"><div class="title">📢 ${t('Telegram kanal')}</div><div class="desc">${t('Majburiy — bot tekshiradi')}</div></span>
-            <span class="pill warn">${t('Majburiy')}</span>
-          </button>
+        <div class="card center" style="padding:22px 16px">
+          <div class="icon-box" style="width:64px;height:64px;font-size:32px;border-radius:20px;margin:0 auto 10px">📢</div>
+          <div class="title" style="font-weight:750;font-size:18px">${t(ch.title)}</div>
+          <div class="muted" style="margin-bottom:16px">${esc(ch.username)}</div>
+          <button class="btn secondary" data-act="link" data-url="${esc(ch.url)}">${t('Kanalga o\'tish')} ›</button>
         </div>
-        <div class="note" style="background:var(--soft)">
-          <span>ℹ️</span><span>${t('Telegram kanalga obuna bo\'lgach, pastdagi «Obunani tekshirish» tugmasini bosing.')}</span>
+        <div class="list steps" style="margin-top:12px">
+          <div class="row"><span class="step-num">1</span><span class="grow">${t('Kanalga o\'ting va «Obuna bo\'lish» tugmasini bosing')}</span></div>
+          <div class="row"><span class="step-num">2</span><span class="grow">${t('Shu yerga qaytib, «Obunani tekshirish» tugmasini bosing')}</span></div>
         </div>
         <div class="section-title">${t('Obunasiz ham mumkin')}</div>
         <div class="list">
@@ -506,9 +496,7 @@
           </button>` : ''}
         </div>
         <div class="footer-note">
-          <a href="#" data-act="link" data-url="${esc(me.links.channel)}">📢 ${t('Rasmiy kanal')}</a> ·
-          <a href="#" data-act="link" data-url="${esc(me.links.instagram)}">Instagram</a> ·
-          <a href="#" data-act="link" data-url="${esc(me.links.facebook)}">Facebook</a>
+          <a href="#" data-act="link" data-url="${esc(me.channel.url)}">📢 ${t(me.channel.title)}</a>
         </div>`;
     },
     mount: (p, rid) => {
@@ -994,9 +982,7 @@
       <div class="section-title">${t('Ma\'lumot')}</div>
       <div class="list">
         <div class="row"><span class="icon-box">🪪</span><span class="grow"><div class="title">${t('Telegram ID')}</div><div class="desc">${esc(S.me.user.id)}</div></span></div>
-        <button class="row tap" data-act="link" data-url="${esc(S.me.links.channel)}"><span class="icon-box">📢</span><span class="grow title">${t('Rasmiy Telegram kanal')}</span><span class="chev">›</span></button>
-        <button class="row tap" data-act="link" data-url="${esc(S.me.links.instagram)}"><span class="icon-box">📸</span><span class="grow title">Instagram</span><span class="chev">›</span></button>
-        <button class="row tap" data-act="link" data-url="${esc(S.me.links.facebook)}"><span class="icon-box">📘</span><span class="grow title">Facebook</span><span class="chev">›</span></button>
+        <button class="row tap" data-act="link" data-url="${esc(S.me.channel.url)}"><span class="icon-box">📢</span><span class="grow"><div class="title">${t(S.me.channel.title)}</div><div class="desc">${esc(S.me.channel.username)}</div></span><span class="chev">›</span></button>
       </div>
       <p class="footer-note">${t('Qashqadaryo viloyati Pedagogik mahorat markazi')}<br>${t('Mavzu Telegram sozlamalariga moslashadi')}</p>`,
   };
@@ -1069,6 +1055,14 @@
             <input class="input" type="text" inputmode="numeric" maxlength="5" placeholder="18:00" id="t-end" value="${esc(v.auto_end)}" aria-label="${t('Tugash vaqti')}">
             <button class="btn secondary" data-act="save-time">💾 ${t('Vaqtni saqlash')}</button>
           </div>
+        </div>
+      </div>
+      <div class="section-title">${t('Majburiy obuna kanali')}</div>
+      <div class="list">
+        <div class="row">
+          <span class="icon-box">📢</span>
+          <span class="grow"><div class="title ellipsis">${t(o.channel.title)}</div><div class="desc">${esc(o.channel.username)}</div></span>
+          <button class="btn secondary sm" data-act="change-channel">${t('Almashtirish')}</button>
         </div>
       </div>
       <div class="section-title">${t('So\'nggi 14 kun')}</div>
@@ -1358,6 +1352,36 @@
       S.script = d.script;
       render(false, true);
       try { await api('/api/settings', { script: d.script }); } catch (e) { S.script = prev; render(false, true); toast(e.message, 'error'); }
+    },
+    'change-channel': async () => {
+      const cur = (S.admin.overview && S.admin.overview.channel) || S.me.channel;
+      let value = '';
+      let error = '';
+      for (;;) {
+        const raw = await sheetPrompt({
+          title: 'Yangi obuna kanali',
+          hint: error
+            ? `❌ ${error}`
+            : `Hozirgi: ${cur.username}. Kanal ochiq bo'lishi va bot unda admin bo'lishi kerak. Almashtirilgach, barcha foydalanuvchilar yangi kanal bo'yicha qayta tekshiriladi.`,
+          value,
+          placeholder: '@kanal_nomi yoki https://t.me/kanal_nomi',
+          okText: 'Tekshirish va saqlash',
+        });
+        if (!raw) return;
+        value = raw;
+        try {
+          const r = await api('/api/admin/channel', { channel: raw });
+          S.me.channel = r.channel;
+          if (S.admin.overview) S.admin.overview.channel = r.channel;
+          hap('success');
+          toast(`Kanal o'zgartirildi: ${r.channel.username}`, 'success');
+          render(false, true);
+          return;
+        } catch (e) {
+          hap('error');
+          error = e.message;
+        }
+      }
     },
     'save-time': async () => {
       const fix = (x) => {

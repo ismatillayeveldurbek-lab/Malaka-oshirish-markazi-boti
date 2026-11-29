@@ -64,14 +64,13 @@ DATABASE_URL = os.getenv("DATABASE_URL")
 if not DATABASE_URL:
     raise ValueError("DATABASE_URL muhit o'zgaruvchisi topilmadi. Iltimos, Railway PostgreSQL DATABASE_URL ni o'rnating.")
 
-CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "@Qashqadaryo_PMM")
-CHANNEL_URL = "https://t.me/Qashqadaryo_PMM"
+# Majburiy obuna kanali. Admin uni bot yoki Mini App orqali almashtira oladi
+# (bazadagi settings.channel_username). Bu yerdagi qiymat faqat boshlang'ich.
+DEFAULT_CHANNEL_USERNAME = os.getenv("CHANNEL_USERNAME", "@Qashqadaryo_PMM")
 
 ADMIN_IDS_RAW = os.getenv("ADMIN_IDS", "5298063089,7361393654")
 ADMIN_IDS = [int(x.strip()) for x in ADMIN_IDS_RAW.split(",") if x.strip().isdigit()]
 
-FACEBOOK_URL = "https://www.facebook.com/share/1E4ZVePTh4/"
-INSTAGRAM_URL = "https://www.instagram.com/pedagogikmahorat"
 
 # Telegram Mini App: WEBAPP_URL berilmasa Railway public domeni ishlatiladi
 _railway_domain = os.getenv("RAILWAY_PUBLIC_DOMAIN", "").strip()
@@ -591,6 +590,69 @@ def is_admin(user_id: int) -> bool:
     return user_id in ADMIN_IDS
 
 
+# =========================
+# MAJBURIY OBUNA KANALI
+# =========================
+_CHANNEL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9_]{3,31}$")
+
+
+def normalize_channel_input(value: str) -> Optional[str]:
+    """'@kanal', 'kanal', 't.me/kanal', 'https://t.me/kanal' -> '@kanal'."""
+    v = (value or "").strip()
+    v = re.sub(r"^(https?://)?(www\.)?(t\.me|telegram\.me|telegram\.dog)/", "", v, flags=re.I)
+    v = v.split("?")[0].strip("/").lstrip("@").strip()
+    return f"@{v}" if _CHANNEL_RE.fullmatch(v) else None
+
+
+def get_channel_username() -> str:
+    return get_setting("channel_username", "") or normalize_channel_input(DEFAULT_CHANNEL_USERNAME) or DEFAULT_CHANNEL_USERNAME
+
+
+def get_channel_url() -> str:
+    return f"https://t.me/{get_channel_username().lstrip('@')}"
+
+
+def get_channel_title() -> str:
+    return get_setting("channel_title", "") or get_channel_username()
+
+
+async def resolve_channel(raw: str) -> tuple[Optional[str], str]:
+    """Kanalni tekshiradi: mavjudmi va bot unda adminmi.
+
+    Muvaffaqiyatda (username, title), aks holda (None, xato matni) qaytaradi.
+    """
+    username = normalize_channel_input(raw)
+    if not username:
+        return None, "Kanal manzili noto'g'ri. Masalan: @kanal_nomi yoki https://t.me/kanal_nomi"
+    try:
+        chat = await bot.get_chat(username)
+    except Exception as e:
+        logging.warning("Kanal topilmadi %s: %s", username, e)
+        return None, f"{username} kanali topilmadi. Kanal ochiq (public) bo'lishi va manzil to'g'ri yozilishi kerak."
+    if chat.type not in ("channel", "supergroup"):
+        return None, f"{username} kanal emas. Telegram kanal manzilini kiriting."
+    try:
+        member = await bot.get_chat_member(chat.id, bot.id)
+        is_bot_admin = member.status in {ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR}
+    except Exception as e:
+        logging.warning("Bot kanal a'zoligini tekshirib bo'lmadi %s: %s", username, e)
+        is_bot_admin = False
+    if not is_bot_admin:
+        return None, f"Bot {username} kanalida admin emas. Avval botni kanalga admin qilib qo'shing, keyin qayta urinib ko'ring."
+    canonical = f"@{chat.username}" if chat.username else username
+    return canonical, chat.title or canonical
+
+
+def set_channel(username: str, title: str) -> None:
+    """Kanalni saqlaydi va hammaning obunasini yangi kanal bo'yicha qayta tekshirishga majbur qiladi."""
+    set_setting("channel_username", username)
+    set_setting("channel_title", title)
+    execute_query("UPDATE user_prefs SET access_granted = 0")
+    USER_PREFS_CACHE.clear()
+    SUBSCRIPTION_CACHE.clear()
+    logging.info("Majburiy obuna kanali o'zgardi: %s (%s)", username, title)
+
+
 def is_voting_open() -> bool:
     return get_setting("voting_open", "1") == "1"
 
@@ -1069,12 +1131,9 @@ def get_subscription_required_alert(user_id: int) -> str:
 def get_welcome_text(user_id: int) -> str:
     return tr(
         user_id,
-        "🚀 <b>Botdan foydalanish uchun quyidagilarni bajaring:</b>\n\n"
-        "1️⃣ 📸 Instagram sahifaga o'ting\n"
-        "2️⃣ 📘 Facebook sahifaga o'ting\n"
-        "3️⃣ 📢 Telegram kanalga obuna bo'ling\n\n"
-        "Telegram obunasi bot tomonidan tekshiriladi. Instagram/Facebook tugmalari URL sifatida berilgan.\n\n"
-        "👇 Telegram kanalga obuna bo'lgach, <b>✅ Tekshirish</b> tugmasini bosing."
+        "🚀 <b>Botdan foydalanish uchun Telegram kanalimizga obuna bo'ling:</b>\n\n"
+        f"📢 <b>{escape(get_channel_title())}</b> ({get_channel_username()})\n\n"
+        "👇 Obuna bo'lgach, <b>✅ Tekshirish</b> tugmasini bosing."
     )
 
 def get_home_text(user_id: int) -> str:
@@ -1809,7 +1868,7 @@ async def check_user_subscription(user_id: int, *, force: bool = False, allow_ca
             return True
 
     try:
-        member = await bot.get_chat_member(CHANNEL_USERNAME, user_id)
+        member = await bot.get_chat_member(get_channel_username(), user_id)
         if member.status in {ChatMemberStatus.CREATOR, ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.MEMBER}:
             SUBSCRIPTION_CACHE[user_id] = True
             return True
@@ -1903,9 +1962,7 @@ def subscription_keyboard(user_id: int) -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     if (btn := webapp_button(user_id)):
         kb.row(btn)
-    kb.row(InlineKeyboardButton(text="📸 Instagram", url=INSTAGRAM_URL))
-    kb.row(InlineKeyboardButton(text="📘 Facebook", url=FACEBOOK_URL))
-    kb.row(InlineKeyboardButton(text="📢 Telegram", url=CHANNEL_URL))
+    kb.row(InlineKeyboardButton(text=tr(user_id, "📢 Kanalga o'tish"), url=get_channel_url()))
     kb.row(InlineKeyboardButton(text="✅ Tekshirish", callback_data="check_subscription"))
     return kb.as_markup()
 
@@ -2143,6 +2200,7 @@ def admin_settings_menu_keyboard(user_id: int) -> InlineKeyboardMarkup:
     auto_button = "🔴 Avto rejimni o'chirish" if is_auto_voting_enabled() else "🟢 Avto rejimni yoqish"
     kb.row(InlineKeyboardButton(text=auto_button, callback_data="admin_auto_voting_toggle"))
     kb.row(InlineKeyboardButton(text="⏰ Avto vaqtni belgilash", callback_data="admin_auto_voting_set_time"))
+    kb.row(InlineKeyboardButton(text="📢 Obuna kanalini almashtirish", callback_data="admin_set_channel"))
     kb.row(InlineKeyboardButton(text="👥 Foydalanuvchilar", callback_data="admin_users"))
     kb.row(InlineKeyboardButton(text="⚙️ Bo'lim va o'qituvchilarni boshqarish", callback_data="admin_manage_menu"))
     kb.row(InlineKeyboardButton(text="📊 Ovoz natijalari", callback_data="admin_results"))
@@ -2349,9 +2407,9 @@ async def check_channel_handler(message: Message):
         return
     try:
         me = await bot.get_me()
-        member = await bot.get_chat_member(CHANNEL_USERNAME, me.id)
+        member = await bot.get_chat_member(get_channel_username(), me.id)
         if member.status in {ChatMemberStatus.ADMINISTRATOR, ChatMemberStatus.CREATOR}:
-            await message.answer(f"✅ Bot kanalni ko'ra olyapti va admin.\nKanal: {CHANNEL_USERNAME}")
+            await message.answer(f"✅ Bot kanalni ko'ra olyapti va admin.\nKanal: {get_channel_username()}")
         else:
             await message.answer("⚠️ Bot kanalni ko'ryapti, lekin admin emas. Obuna tekshiruvi to'liq ishlashi uchun botni kanalga admin qiling.")
     except Exception as e:
@@ -2931,7 +2989,8 @@ def get_admin_settings_text(user_id: int) -> str:
         "⚙️ <b>Sozlamalar</b>\n\n"
         f"{status_icon} <b>Ovoz berish holati:</b> {status_text}\n"
         f"{auto_icon} <b>Avtomatik rejim:</b> {auto_text}\n"
-        f"⏰ <b>Avto vaqt:</b> {get_auto_voting_start()} - {get_auto_voting_end()}\n\n"
+        f"⏰ <b>Avto vaqt:</b> {get_auto_voting_start()} - {get_auto_voting_end()}\n"
+        f"📢 <b>Majburiy obuna kanali:</b> {escape(get_channel_title())} ({get_channel_username()})\n\n"
         "Kerakli bo'limni tanlang:"
     )
 
@@ -2999,6 +3058,25 @@ async def admin_auto_voting_set_time_callback(callback: CallbackQuery):
         "Masalan: <code>08:30-17:45</code>\n\n"
         "Agar vaqt kechadan ertaga o'tsa, masalan <code>22:00-06:00</code>, bot shu oraliqda ochiq turadi.",
         kb.as_markup()
+    )
+    await callback.answer()
+
+
+@dp.callback_query(F.data == "admin_set_channel")
+async def admin_set_channel_callback(callback: CallbackQuery):
+    user_id = callback.from_user.id
+    if not is_admin(user_id):
+        await callback.answer("Siz admin emassiz.", show_alert=True)
+        return
+    ADMIN_MANAGE_STATE[user_id] = {"action": "set_channel"}
+    await safe_edit_message(
+        callback,
+        "📢 <b>Majburiy obuna kanalini almashtirish</b>\n\n"
+        f"Hozirgi kanal: <b>{escape(get_channel_title())}</b> ({get_channel_username()})\n\n"
+        "Yangi kanal manzilini yuboring, masalan <code>@kanal_nomi</code> yoki <code>https://t.me/kanal_nomi</code>.\n\n"
+        "⚠️ Kanal ochiq (public) bo'lishi va bot unda <b>admin</b> bo'lishi kerak. "
+        "Almashtirilgach, barcha foydalanuvchilar obunasi yangi kanal bo'yicha qayta tekshiriladi.",
+        manage_cancel_keyboard(user_id, "admin_settings_menu"),
     )
     await callback.answer()
 
@@ -3986,6 +4064,22 @@ async def text_handler(message: Message):
             await message.answer(
                 f"✅ O'quvchilar soni <b>{student_count}</b> qilib saqlandi!", parse_mode="HTML",
                 reply_markup=manage_teacher_actions_keyboard(user_id, subject_key, teacher_key)
+            )
+            return
+
+        elif action == "set_channel":
+            username, info = await resolve_channel(text)
+            if not username:
+                ADMIN_MANAGE_STATE[user_id] = state
+                await message.answer(f"❌ {escape(info)}", parse_mode="HTML", reply_markup=manage_cancel_keyboard(user_id, "admin_settings_menu"))
+                return
+            async with db_lock:
+                await asyncio.to_thread(set_channel, username, info)
+            await message.answer(
+                f"✅ Majburiy obuna kanali o'zgartirildi: <b>{escape(info)}</b> ({username})\n\n"
+                "Foydalanuvchilar keyingi safar yangi kanal bo'yicha tekshiriladi.",
+                parse_mode="HTML",
+                reply_markup=admin_settings_menu_keyboard(user_id),
             )
             return
 
