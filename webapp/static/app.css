@@ -301,3 +301,31 @@ a { color: var(--link); text-decoration: none; }
 .topbar .fs-btn { margin-left: 2px; }
 .gate-top { display: flex; justify-content: flex-end; min-height: 36px; margin-bottom: -36px; position: relative; z-index: 2; }
 .row .icon-box svg { width: 20px; height: 20px; color: var(--accent); }
+
+/* Yulduzlar */
+.stars { position: relative; display: inline-block; line-height: 1; font-size: 16px; letter-spacing: 1px; vertical-align: middle; white-space: nowrap; }
+.stars.sm { font-size: 13px; }
+.stars.lg { font-size: 30px; letter-spacing: 3px; }
+.stars-bg { color: var(--sep); }
+.stars-fg { position: absolute; left: 0; top: 0; overflow: hidden; color: var(--gold); white-space: nowrap; }
+.stat .v .stars { font-size: 14px; }
+.star-picker { display: flex; justify-content: center; gap: 6px; margin: 14px 0 6px; }
+.star-btn { width: 52px; height: 52px; display: grid; place-items: center; border-radius: 14px; transition: transform .15s; }
+.star-btn svg { width: 44px; height: 44px; fill: transparent; stroke: var(--hint); stroke-width: 1.6; stroke-linejoin: round; transition: fill .15s, stroke .15s, transform .2s; }
+.star-btn.on svg { fill: var(--gold); stroke: var(--gold); }
+.star-btn:active svg { transform: scale(.85); }
+.star-btn.on:last-of-type svg, .star-btn.on svg { filter: drop-shadow(0 2px 6px color-mix(in srgb, var(--gold) 45%, transparent)); }
+.star-label { font-weight: 700; min-height: 22px; color: var(--hint); }
+.star-label.ok, .ok-text { color: var(--ok); }
+.star-label.warn, .warn-text { color: #c98a0a; }
+.star-label.danger, .danger-text { color: var(--danger); }
+.star-label.pop { animation: pop .3s ease-out; }
+.big-avg { font-size: 40px; font-weight: 800; letter-spacing: -.03em; line-height: 1.05; }
+.dist { display: flex; flex-direction: column; gap: 6px; }
+.dist-row { display: grid; grid-template-columns: 34px 1fr 30px; align-items: center; gap: 8px; font-size: 13px; }
+.dist-n { color: var(--hint); font-weight: 600; white-space: nowrap; }
+.dist-c { text-align: right; color: var(--hint); font-variant-numeric: tabular-nums; }
+.bar.warn > i { background: var(--warn); }
+.bar.danger > i { background: var(--danger); }
+.res.tap:active, .tap-card:active { background: var(--soft); }
+.pod { cursor: pointer; }

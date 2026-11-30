@@ -10,12 +10,13 @@
 
   const S = {
     me: null,
+    sheetCancel: null,
     script: 'latin',
     stack: [],
     results: null,
     myComplaints: null,
     drafts: {},
-    admin: { overview: null, complaints: null, voters: null, subjects: null },
+    admin: { overview: null, complaints: null, scores: null, subjects: null },
     timers: [],
     renderId: 0,
     mainHandler: null,
@@ -166,7 +167,7 @@
     data._at = Date.now();
     S.results = data;
     if (S.me) {
-      S.me.total_votes = data.total_votes;
+      S.me.totals = data.totals;
       S.me.voting = data.voting;
     }
     return data;
@@ -268,6 +269,11 @@
     setMain(null);
     updateFsUi();
     onScroll();
+    const chip = app.querySelector('.chips .chip.active');
+    if (chip) {
+      const box = chip.parentElement;
+      box.scrollLeft = Math.max(0, chip.offsetLeft - (box.clientWidth - chip.offsetWidth) / 2);
+    }
     if (screen.mount) screen.mount(cur.params, rid);
   }
   const alive = (rid) => rid === S.renderId;
@@ -391,8 +397,8 @@
 
   // ---------- navigatsiya paneli ----------
   const SCREEN_TITLES = {
-    vote_subjects: 'Ovoz berish', vote_teachers: 'Ovoz berish', vote_confirm: 'Tasdiqlash',
-    vote_done: 'Ovoz qabul qilindi', results: 'Natijalar', top: 'TOP 10', complaint: 'Murojaatlar',
+    rate_subjects: 'Baholash', rate_teachers: 'Baholash', rate_teacher: 'Baholash', rate_done: 'Baho qabul qilindi',
+    my_scores: 'Mening baholarim', teacher: 'O\'qituvchi', results: 'Natijalar', top: 'TOP 10', complaint: 'Murojaatlar',
     complaint_form: 'Murojaat', settings: 'Sozlamalar', admin: 'Admin panel', gate: 'Obuna',
   };
   const BACK_ICON = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>';
@@ -411,7 +417,7 @@
   // ---------- shared views ----------
   function votingPill(v, compact) {
     if (!v) return '';
-    const title = t(v.open ? 'Ovoz berish ochiq' : 'Ovoz berish yopiq');
+    const title = t(v.open ? 'Baholash ochiq' : 'Baholash yopiq');
     const label = compact ? t(v.open ? 'Ochiq' : 'Yopiq') : title;
     return v.open
       ? `<span class="pill ok" title="${title}"><span class="dot"></span>${label}</span>`
@@ -505,6 +511,23 @@
     }
   }
 
+  // ----- Yulduzlar -----
+  const STAR_PATH = 'M12 2.6l2.9 6.1 6.6.8-4.9 4.6 1.3 6.6L12 17.4l-5.9 3.3 1.3-6.6L2.5 9.5l6.6-.8z';
+  function starsView(value, size) {
+    const w = Math.max(0, Math.min(100, (Number(value) || 0) / 5 * 100));
+    return `<span class="stars ${size || ''}" role="img" aria-label="${esc(`${(Number(value) || 0).toFixed(1)} / 5`)}"><span class="stars-bg">★★★★★</span><span class="stars-fg" style="width:${w}%">★★★★★</span></span>`;
+  }
+  function scoreTone(v) {
+    if (!v) return '';
+    if (v >= 4) return 'ok';
+    if (v >= 3) return 'warn';
+    return 'danger';
+  }
+  const avgText = (v, count) => (count ? (Number(v) || 0).toFixed(1) : '—');
+  const scoreLabel = (n) => (S.me && S.me.score_labels && S.me.score_labels[String(n)]) || '';
+  const myScore = (sk, tk) => (S.me && S.me.my_scores && S.me.my_scores[`${sk}/${tk}`]) || null;
+  const myScoreCount = () => Object.keys((S.me && S.me.my_scores) || {}).length;
+
   // ----- Bosh sahifa -----
   SCREENS.home = {
     view: () => {
@@ -512,32 +535,26 @@
       const v = me.voting;
       const firstName = (me.user.name || '').split(' ')[0];
       const teachersCount = me.subjects.reduce((a, s) => a + s.teachers.length, 0);
+      const mine = myScoreCount();
       let hero;
-      if (me.my_vote) {
-        hero = `
-          <div class="hero done">
-            <div class="pill" style="background:rgba(255,255,255,.2);color:#fff">✓ ${t('Ovozingiz qabul qilingan')}</div>
-            <div class="hero-title">${t(me.my_vote.teacher_name)}</div>
-            <div class="hero-text">${t(me.my_vote.subject_name)}</div>
-            <div class="hero-meta">🗓 ${esc(fmtDate(me.my_vote.voted_at))}</div>
-            <button class="hero-btn" data-act="go" data-to="results">📊 ${t('Natijalarni ko\'rish')}</button>
-          </div>`;
-      } else if (!v.open) {
+      if (!v.open) {
         hero = `
           <div class="hero closed">
-            <div class="hero-title">🔒 ${t('Ovoz berish hozircha yopiq')}</div>
+            <div class="hero-title">🔒 ${t('Baholash hozircha yopiq')}</div>
             <div class="hero-text">${v.auto_enabled
-              ? t(`Ovoz berish har kuni ${v.auto_start} — ${v.auto_end} oralig'ida ochiq bo'ladi.`)
-              : t('Admin ovoz berishni ochgach, shu yerda tanlov qilishingiz mumkin.')}</div>
+              ? t(`Baholash har kuni ${v.auto_start} — ${v.auto_end} oralig'ida ochiq bo'ladi.`)
+              : t('Admin baholashni ochgach, shu yerda o\'qituvchilarni baholashingiz mumkin.')}</div>
             <button class="hero-btn" data-act="go" data-to="results">📊 ${t('Natijalar')}</button>
           </div>`;
       } else {
         hero = `
           <div class="hero">
-            <div class="pill" style="background:rgba(255,255,255,.2);color:#fff">🗳 ${t('Eng yaxshi o\'qituvchi')}</div>
-            <div class="hero-title">${t('O\'z ovozingizni bering!')}</div>
-            <div class="hero-text">${t('Kafedra va o\'qituvchini tanlang. Har bir tinglovchi faqat 1 marta ovoz beradi.')}</div>
-            <button class="hero-btn" data-act="go" data-to="vote_subjects">${t('Ovoz berish')} →</button>
+            <div class="pill" style="background:rgba(255,255,255,.2);color:#fff">⭐ ${t('Dars sifatini baholang')}</div>
+            <div class="hero-title">${t(mine ? 'Yana baholaysizmi?' : 'O\'qituvchilarni baholang')}</div>
+            <div class="hero-text">${t(mine
+              ? `Siz ${mine} ta o'qituvchini baholadingiz. Boshqa o'qituvchilarni ham baholashingiz yoki bahoyingizni o'zgartirishingiz mumkin.`
+              : 'O\'qituvchi qanday dars o\'tayotganini 1 dan 5 gacha baholang. Fikringiz ta\'lim sifatini yaxshilashga yordam beradi.')}</div>
+            <button class="hero-btn" data-act="go" data-to="rate_subjects">⭐ ${t('Baholash')} →</button>
           </div>`;
       }
       return `
@@ -552,35 +569,40 @@
         </div>
         ${hero}
         <div class="stats" style="margin-top:10px">
-          <div class="stat"><div class="v">${me.total_votes}</div><div class="l">${t('Jami ovozlar')}</div></div>
-          <div class="stat"><div class="v">${teachersCount}</div><div class="l">${t(`O'qituvchi • ${me.subjects.length} kafedra`)}</div></div>
+          <div class="stat"><div class="v">${me.totals.ratings ? `${(me.totals.avg || 0).toFixed(1)} <span class="stars sm">${starsView(me.totals.avg, 'sm')}</span>` : '—'}</div><div class="l">${t('O\'rtacha baho')}</div></div>
+          <div class="stat"><div class="v">${me.totals.ratings}</div><div class="l">${t(`Baho • ${teachersCount} o'qituvchi`)}</div></div>
         </div>
         <div class="section-title">${t('Bo\'limlar')}</div>
         <div class="tiles">
           <button class="tile" data-act="go" data-to="results">
             <span class="icon-box">📊</span>
             <span class="tile-title">${t('Natijalar')}</span>
-            <span class="tile-desc">${t('Jonli statistika')}</span>
+            <span class="tile-desc">${t('O\'rtacha baholar')}</span>
           </button>
           <button class="tile" data-act="go" data-to="top">
             <span class="icon-box warn">🏆</span>
             <span class="tile-title">${t('TOP 10')}</span>
-            <span class="tile-desc">${t('Yetakchilar')}</span>
+            <span class="tile-desc">${t('Eng yaxshi o\'qituvchilar')}</span>
+          </button>
+          <button class="tile" data-act="go" data-to="my_scores">
+            <span class="icon-box ok">⭐</span>
+            <span class="tile-title">${t('Mening baholarim')}</span>
+            <span class="tile-desc">${t(mine ? `${mine} ta baho` : 'Hali baho bermagansiz')}</span>
           </button>
           <button class="tile" data-act="go" data-to="complaint">
             <span class="icon-box">📩</span>
             <span class="tile-title">${t('Murojaat')}</span>
             <span class="tile-desc">${t('Shikoyat va taklif')}</span>
           </button>
-          <button class="tile" data-act="go" data-to="settings">
+          <button class="tile wide" data-act="go" data-to="settings">
             <span class="icon-box">⚙️</span>
-            <span class="tile-title">${t('Sozlamalar')}</span>
-            <span class="tile-desc">${S.script === 'cyrillic' ? 'Кирилл' : 'Lotin'}</span>
+            <span class="grow" style="flex:1"><div class="tile-title">${t('Sozlamalar')}</div><div class="tile-desc" style="margin-top:2px">${t('Yozuv, to\'liq ekran')}</div></span>
+            <span class="chev">›</span>
           </button>
           ${me.is_admin ? `
           <button class="tile wide" data-act="go" data-to="admin">
             <span class="icon-box ok">🛠</span>
-            <span class="grow" style="flex:1"><div class="tile-title">${t('Admin panel')}</div><div class="tile-desc" style="margin-top:2px">${t('Statistika, boshqaruv, fayllar')}</div></span>
+            <span class="grow" style="flex:1"><div class="tile-title">${t('Admin panel')}</div><div class="tile-desc" style="margin-top:2px">${t('Statistika, baholar, fayllar')}</div></span>
             <span class="chev">›</span>
           </button>` : ''}
         </div>
@@ -589,7 +611,6 @@
         </div>`;
     },
     mount: (p, rid) => {
-      // Fon rejimida natija va holatni yangilab turamiz
       S.timers.push(setInterval(async () => {
         try {
           await loadResults(true);
@@ -599,38 +620,41 @@
     },
   };
 
-  // ----- Ovoz berish: kafedra -----
-  function voteGuard() {
+  // ----- Baholash: shartlar -----
+  function rateGuard() {
     const me = S.me;
-    if (!me.access) return `${emptyView('🔐', 'Avval obuna bo\'ling', 'Ovoz berish uchun Telegram kanalga obuna bo\'lish kerak.')}<button class="btn" data-act="reset" data-to="gate">${t('Obuna bo\'lish')}</button>`;
-    if (me.my_vote) return `${emptyView('✅', 'Siz allaqachon ovoz bergansiz', `${me.my_vote.teacher_name} — ${me.my_vote.subject_name}`)}<button class="btn secondary" data-act="go" data-to="results">${t('Natijalarni ko\'rish')}</button>`;
-    if (!me.voting.open) return emptyView('🔒', 'Ovoz berish hozircha yopiq', 'Keyinroq qayta urinib ko\'ring.');
+    if (!me.access) return `${emptyView('🔐', 'Avval obuna bo\'ling', 'Baholash uchun Telegram kanalga obuna bo\'lish kerak.')}<button class="btn" data-act="reset" data-to="gate">${t('Obuna bo\'lish')}</button>`;
+    if (!me.voting.open) return `${emptyView('🔒', 'Baholash hozircha yopiq', 'Keyinroq qayta urinib ko\'ring.')}<button class="btn secondary" data-act="go" data-to="results">${t('Natijalarni ko\'rish')}</button>`;
     return '';
   }
 
-  SCREENS.vote_subjects = {
+  // ----- Baholash: kafedra -----
+  SCREENS.rate_subjects = {
     view: () => {
-      const guard = voteGuard();
+      const guard = rateGuard();
       if (guard) return guard;
       return `
         <div class="pill">1 / 2 ${t('qadam')}</div>
         <div class="h1">${t('Kafedrani tanlang')}</div>
-        <p class="sub">${t('O\'qituvchingiz qaysi kafedrada dars bergan?')}</p>
+        <p class="sub">${t('Qaysi kafedra o\'qituvchisini baholamoqchisiz?')}</p>
         <div class="list">
-          ${S.me.subjects.map((s) => `
-            <button class="row tap" data-act="go" data-to="vote_teachers" data-subject="${esc(s.key)}">
+          ${S.me.subjects.map((s) => {
+            const done = s.teachers.filter((x) => myScore(s.key, x.key)).length;
+            return `
+            <button class="row tap" data-act="go" data-to="rate_teachers" data-subject="${esc(s.key)}">
               <span class="icon-box">${subjectIcon(s.key)}</span>
-              <span class="grow"><div class="title">${t(s.name)}</div><div class="desc">${t(plural(s.teachers.length, 'o\'qituvchi'))}</div></span>
+              <span class="grow"><div class="title">${t(s.name)}</div><div class="desc">${t(`${s.teachers.length} ta o'qituvchi`)}${done ? ` • <span style="color:var(--ok)">${t(`${done} tasini baholadingiz`)}</span>` : ''}</div></span>
               <span class="chev">›</span>
-            </button>`).join('')}
+            </button>`;
+          }).join('')}
         </div>`;
     },
   };
 
-  // ----- Ovoz berish: o'qituvchi -----
-  SCREENS.vote_teachers = {
+  // ----- Baholash: o'qituvchi -----
+  SCREENS.rate_teachers = {
     view: (p) => {
-      const guard = voteGuard();
+      const guard = rateGuard();
       if (guard) return guard;
       const s = findSubject(p.subject);
       if (!s) return emptyView('🤔', 'Kafedra topilmadi');
@@ -640,12 +664,15 @@
         <p class="sub">${subjectIcon(s.key)} ${t(s.name)}</p>
         ${s.teachers.length > 6 ? `<div class="search"><span class="muted">🔍</span><input id="tsearch" placeholder="${t('Ism bo\'yicha qidirish')}" autocomplete="off"></div>` : ''}
         <div class="list" id="tlist">
-          ${s.teachers.map((x) => `
-            <button class="row tap" data-act="go" data-to="vote_confirm" data-subject="${esc(s.key)}" data-teacher="${esc(x.key)}" data-name="${esc(norm(x.name))}">
+          ${s.teachers.map((x) => {
+            const m = myScore(s.key, x.key);
+            return `
+            <button class="row tap" data-act="go" data-to="rate_teacher" data-subject="${esc(s.key)}" data-teacher="${esc(x.key)}" data-name="${esc(norm(x.name))}">
               <span class="avatar" style="width:40px;height:40px;font-size:14px">${esc(initials(x.name))}</span>
-              <span class="grow title">${t(x.name)}</span>
-              <span class="chev">›</span>
-            </button>`).join('')}
+              <span class="grow"><div class="title">${t(x.name)}</div>${m ? `<div class="desc">${starsView(m.score, 'sm')} <span style="margin-left:4px">${t('Siz baholagansiz')}</span></div>` : ''}</span>
+              ${m ? '<span class="pill ok" style="padding:3px 8px">✓</span>' : `<span class="link-btn small">${t('Baholash')} ›</span>`}
+            </button>`;
+          }).join('')}
         </div>
         <div id="tempty" style="display:none">${emptyView('🔍', 'Hech narsa topilmadi')}</div>`;
     },
@@ -665,83 +692,116 @@
     },
   };
 
-  // ----- Ovoz berish: tasdiqlash -----
-  SCREENS.vote_confirm = {
+  // ----- Baholash: yulduzlar + izoh -----
+  const STAR_SVG = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${STAR_PATH}"/></svg>`;
+  SCREENS.rate_teacher = {
     view: (p) => {
-      const guard = voteGuard();
+      const guard = rateGuard();
       if (guard) return guard;
       const s = findSubject(p.subject);
       const x = findTeacher(p.subject, p.teacher);
       if (!s || !x) return emptyView('🤔', 'O\'qituvchi topilmadi');
+      const key = `${s.key}/${x.key}`;
+      const m = myScore(s.key, x.key);
+      const d = S.drafts[key] || (S.drafts[key] = { score: m ? m.score : 0, comment: m ? m.comment : '' });
+      const max = S.me.comment_max_length || 500;
       return `
-        <div class="h1">${t('Tanlovni tasdiqlang')}</div>
-        <p class="sub">${t('Ovozingizni yuborishdan oldin tekshirib oling.')}</p>
-        <div class="card confirm-card">
-          <div class="avatar" style="width:76px;height:76px;font-size:28px;margin:0 auto">${esc(initials(x.name))}</div>
+        <div class="card confirm-card" style="padding:22px 16px">
+          <div class="avatar" style="width:72px;height:72px;font-size:26px;margin:0 auto">${esc(initials(x.name))}</div>
           <div class="teacher">${t(x.name)}</div>
           <div class="muted">${subjectIcon(s.key)} ${t(s.name)}</div>
         </div>
-        <div class="note"><span>⚠️</span><span>${t('Tasdiqlaganingizdan so\'ng ovozni o\'zgartirib bo\'lmaydi. Har bir tinglovchi faqat 1 marta ovoz beradi.')}</span></div>
-        <button class="btn secondary" style="margin-top:12px" data-act="back">${t('Boshqa o\'qituvchini tanlash')}</button>`;
+        <div class="card" style="margin-top:10px;text-align:center">
+          <div class="title" style="font-weight:650">${t('Dars o\'tishini qanday baholaysiz?')}</div>
+          <div class="star-picker" role="radiogroup" aria-label="${t('Baho')}">
+            ${[1, 2, 3, 4, 5].map((n) => `<button class="star-btn ${n <= d.score ? 'on' : ''}" data-act="pick-star" data-n="${n}" role="radio" aria-checked="${n === d.score}" aria-label="${n} — ${t(scoreLabel(n))}">${STAR_SVG}</button>`).join('')}
+          </div>
+          <div class="star-label ${scoreTone(d.score)}" id="star-label">${d.score ? `${d.score} — ${t(scoreLabel(d.score))}` : t('Yulduzchani bosing')}</div>
+        </div>
+        <div class="field" style="margin-top:12px">
+          <label>${t('Izoh (ixtiyoriy)')}</label>
+          <textarea class="textarea" id="r-comment" style="min-height:110px" maxlength="${max + 100}" placeholder="${t(d.score && d.score <= 3 ? 'Nimani yaxshilash kerak? Fikringizni yozing...' : 'Nima yoqdi? Fikringizni yozing...')}">${esc(d.comment)}</textarea>
+          <div class="counter" id="r-counter">${d.comment.length} / ${max}</div>
+        </div>
+        ${m ? `<p class="muted small center">${t(`Siz avval ${m.score} baho bergansiz (${fmtDate(m.updated_at)}). Bahoni o'zgartirishingiz mumkin.`)}</p>` : `<p class="muted small center">${t('Bahoni keyinroq o\'zgartirishingiz mumkin.')}</p>`}`;
     },
     mount: (p) => {
-      if (voteGuard()) return;
-      setMain('🗳 Ovozni tasdiqlash', () => submitVote(p.subject, p.teacher), { color: '#22a06b', textColor: '#ffffff' });
+      if (rateGuard()) return;
+      const key = `${p.subject}/${p.teacher}`;
+      const d = S.drafts[key];
+      if (!d) return;
+      const max = S.me.comment_max_length || 500;
+      const m = myScore(p.subject, p.teacher);
+      const txt = document.getElementById('r-comment');
+      const counter = document.getElementById('r-counter');
+      const refreshMain = () => setMain(
+        m ? '⭐ Bahoni yangilash' : '⭐ Bahoni yuborish',
+        () => submitScore(p.subject, p.teacher),
+        { disabled: !d.score || d.comment.length > max },
+      );
+      txt.addEventListener('input', () => {
+        d.comment = txt.value;
+        counter.textContent = `${d.comment.length} / ${max}`;
+        counter.classList.toggle('over', d.comment.length > max);
+        refreshMain();
+      });
+      refreshMain();
     },
   };
 
-  async function submitVote(subject, teacher) {
-    if (S.busy) return;
+  async function submitScore(subject, teacher) {
+    const key = `${subject}/${teacher}`;
+    const d = S.drafts[key];
+    if (S.busy || !d || !d.score) return;
     S.busy = true;
     mainProgress(true);
     hap('medium');
     try {
-      const r = await api('/api/vote', { subject_key: subject, teacher_key: teacher });
-      S.me.my_vote = r.my_vote;
-      S.me.total_votes = r.total_votes;
+      const r = await api('/api/rate', { subject_key: subject, teacher_key: teacher, score: d.score, comment: d.comment.trim() });
+      S.me.my_scores = r.my_scores;
+      S.me.totals = r.totals;
       S.results = null;
+      S.drafts[key] = null;
       hap('success');
-      reset(['home', 'vote_done']);
+      S.stack.pop();
+      S.stack.push({ name: 'rate_done', params: { subject, teacher } });
+      render();
     } catch (e) {
       hap('error');
-      if (e.code === 'not_subscribed') {
-        S.me.access = false;
-        toast(e.message, 'error');
-        reset(['gate']);
-      } else if (e.code === 'already_voted' || e.code === 'closed') {
-        toast(e.message, 'error');
-        try { await loadMe(); } catch (_) { /* ignore */ }
-        reset(['home']);
-      } else {
-        toast(e.message, 'error');
-        mainProgress(false);
-      }
+      toast(e.message, 'error');
+      if (e.code === 'not_subscribed') { S.me.access = false; reset(['gate']); }
+      else if (e.code === 'closed') { try { await loadMe(); } catch (_) { /* ignore */ } reset(['home']); }
+      else mainProgress(false);
     } finally {
       S.busy = false;
     }
   }
 
-  // ----- Ovoz qabul qilindi -----
-  SCREENS.vote_done = {
-    view: () => {
-      const v = S.me.my_vote || {};
+  // ----- Baho qabul qilindi -----
+  SCREENS.rate_done = {
+    view: (p) => {
+      const x = findTeacher(p.subject, p.teacher) || {};
+      const m = myScore(p.subject, p.teacher) || {};
       return `
         <div class="success">
           <div class="check"><svg viewBox="0 0 24 24"><path d="M5 12.5l4.2 4.2L19 7"/></svg></div>
           <div class="h1">${t('Rahmat!')}</div>
-          <p class="sub" style="margin-bottom:18px">${t('Ovozingiz muvaffaqiyatli qabul qilindi.')}</p>
+          <p class="sub" style="margin-bottom:18px">${t('Bahoyingiz qabul qilindi.')}</p>
         </div>
         <div class="card confirm-card" style="padding:20px">
-          <div class="muted small">${t('Sizning tanlovingiz')}</div>
-          <div class="teacher">${t(v.teacher_name || '')}</div>
-          <div class="muted">${t(v.subject_name || '')}</div>
+          <div class="teacher" style="margin-top:0">${t(x.name || '')}</div>
+          <div style="margin:8px 0 2px">${starsView(m.score || 0, 'lg')}</div>
+          <div class="star-label ${scoreTone(m.score)}">${m.score ? `${m.score} — ${t(scoreLabel(m.score))}` : ''}</div>
         </div>
         <div class="stack" style="margin-top:14px">
-          <button class="btn" data-act="reset" data-to="home,results">📊 ${t('Natijalarni ko\'rish')}</button>
+          <button class="btn" data-act="back">⭐ ${t('Boshqa o\'qituvchini baholash')}</button>
           <button class="btn secondary" data-act="reset" data-to="home">🏠 ${t('Bosh sahifa')}</button>
         </div>`;
     },
-    mount: () => confetti(),
+    mount: (p) => {
+      const m = myScore(p.subject, p.teacher);
+      if (m && m.score >= 4) confetti();
+    },
   };
 
   function confetti() {
@@ -761,32 +821,68 @@
     setTimeout(() => box.remove(), 3800);
   }
 
+  // ----- Mening baholarim -----
+  SCREENS.my_scores = {
+    view: () => {
+      const items = [];
+      S.me.subjects.forEach((s) => s.teachers.forEach((x) => {
+        const m = myScore(s.key, x.key);
+        if (m) items.push({ s, x, m });
+      }));
+      items.sort((a, b) => String(b.m.updated_at).localeCompare(String(a.m.updated_at)));
+      const head = `<div class="h1">${t('Mening baholarim')}</div><p class="sub">${t(items.length ? `${items.length} ta o'qituvchini baholagansiz. O'zgartirish uchun bosing.` : 'Siz hali hech kimni baholamagansiz.')}</p>`;
+      if (!items.length) {
+        return `${head}${emptyView('⭐', 'Baholar yo\'q', 'O\'qituvchilarni baholash uchun quyidagi tugmani bosing.')}
+          ${S.me.access && S.me.voting.open ? `<button class="btn" data-act="go" data-to="rate_subjects">⭐ ${t('Baholash')}</button>` : ''}`;
+      }
+      return `${head}${items.map(({ s, x, m }) => `
+        <button class="msg tap-card" data-act="go" data-to="${S.me.voting.open && S.me.access ? 'rate_teacher' : 'teacher'}" data-subject="${esc(s.key)}" data-teacher="${esc(x.key)}" style="width:100%;text-align:left;display:block">
+          <div class="msg-head">
+            <span class="title ellipsis" style="font-weight:650">${t(x.name)}</span>
+            ${starsView(m.score, 'sm')}
+          </div>
+          <div class="muted small">${subjectIcon(s.key)} ${t(s.name)} · ${esc(fmtDate(m.updated_at))}</div>
+          ${m.comment ? `<div class="msg-text small" style="margin-top:8px">“${esc(m.comment)}”</div>` : ''}
+        </button>`).join('')}`;
+    },
+  };
+
   // ----- Natijalar -----
-  function resultRow(x, rank, mine, showSubject) {
-    const missing = !x.students;
+  function resultRow(x, rank, showSubject) {
+    const mine = myScore(x.subject_key, x.key);
+    const has = x.count > 0;
     return `
-      <div class="res ${mine ? 'mine' : ''}">
+      <button class="res tap" data-act="go" data-to="teacher" data-subject="${esc(x.subject_key)}" data-teacher="${esc(x.key)}" style="width:100%;text-align:left;display:block">
         <div class="res-head">
-          <span class="rank">${rank <= 3 && x.votes > 0 ? MEDALS[rank - 1] : rank}</span>
-          <span class="res-name">${t(x.name)}${mine ? ` <span class="pill ok" style="padding:2px 8px;font-size:11px">✓ ${t('Sizning ovozingiz')}</span>` : ''}</span>
-          <span class="res-pct">${missing ? '—' : pct(x.percent)}</span>
+          <span class="rank">${rank <= 3 && has ? MEDALS[rank - 1] : (has ? rank : '·')}</span>
+          <span class="res-name">${t(x.name)}${mine ? ` <span class="pill ok" style="padding:2px 8px;font-size:11px">✓ ${t('Siz')}: ${mine.score}</span>` : ''}</span>
+          <span class="res-pct ${scoreTone(has ? x.avg : 0)}-text">${avgText(x.avg, x.count)}</span>
         </div>
-        <div class="bar ${mine ? 'ok' : ''}"><i data-w="${Math.min(100, x.percent || 0)}"></i></div>
+        <div style="padding-left:36px">${starsView(has ? x.avg : 0)}</div>
         <div class="res-meta">
           <span class="ellipsis">${showSubject ? `${subjectIcon(x.subject_key)} ${t(x.subject_name)}` : ''}</span>
-          <span style="flex:none;margin-left:8px">${missing ? t(`${x.votes} ta ovoz`) : t(`${x.votes} / ${x.students} o'quvchi`)}</span>
+          <span style="flex:none;margin-left:8px">${has ? t(`${x.count} ta baho`) : t('Hali baholanmagan')}</span>
         </div>
-      </div>`;
+      </button>`;
   }
 
   function sortTeachers(list) {
-    return list.sort((a, b) => (b.percent - a.percent) || (b.votes - a.votes) || a.name.localeCompare(b.name));
+    return list.sort((a, b) => ((b.count > 0) - (a.count > 0)) || (b.weighted - a.weighted) || (b.count - a.count) || a.name.localeCompare(b.name));
   }
 
   function animateBars() {
     requestAnimationFrame(() => {
       document.querySelectorAll('.bar > i[data-w]').forEach((el) => { el.style.width = `${el.dataset.w}%`; });
     });
+  }
+
+  function flatTeachers(R, tab) {
+    const out = [];
+    R.subjects.forEach((s) => {
+      if (tab && tab !== 'all' && s.key !== tab) return;
+      s.teachers.forEach((x) => out.push({ ...x, subject_key: s.key, subject_name: s.name }));
+    });
+    return out;
   }
 
   SCREENS.results = {
@@ -802,15 +898,14 @@
       const head = `<div class="h1">${t('Natijalar')}</div>`;
       if (p.error) return head + chips + errorView(p.error, 'refresh');
       if (!R) return `${head}<p class="sub">${t('Yuklanmoqda...')}</p>${chips}${skeleton(6, 70)}`;
-      const mine = S.me && S.me.my_vote;
-      let teachers = [];
-      let subTotal = R.total_votes;
-      R.subjects.forEach((s) => {
-        if (tab !== 'all' && s.key !== tab) return;
-        if (tab !== 'all') subTotal = s.votes;
-        s.teachers.forEach((x) => teachers.push({ ...x, subject_key: s.key, subject_name: s.name }));
-      });
-      teachers = sortTeachers(teachers);
+      let count = R.totals.ratings;
+      let avg = R.totals.avg;
+      if (tab !== 'all') {
+        const s = R.subjects.find((x) => x.key === tab);
+        count = s ? s.count : 0;
+        avg = s ? s.avg : 0;
+      }
+      const teachers = sortTeachers(flatTeachers(R, tab));
       const q = norm(p.q || '');
       const filtered = q ? teachers.filter((x) => norm(x.name).includes(q) || norm(T(x.name)).includes(q)) : teachers;
       const rankOf = new Map(teachers.map((x, i) => [`${x.subject_key}/${x.key}`, i + 1]));
@@ -822,15 +917,12 @@
         </div>
         ${chips}
         <div class="stats" style="margin-bottom:12px">
-          <div class="stat"><div class="v">${subTotal}</div><div class="l">${t(tab === 'all' ? 'Jami ovozlar' : 'Kafedra ovozlari')}</div></div>
-          <div class="stat"><div class="v">${teachers.length}</div><div class="l">${t('O\'qituvchilar')}</div></div>
+          <div class="stat"><div class="v">${count ? avg.toFixed(1) : '—'} ${count ? starsView(avg, 'sm') : ''}</div><div class="l">${t('O\'rtacha baho')}</div></div>
+          <div class="stat"><div class="v">${count}</div><div class="l">${t(tab === 'all' ? `Baho • ${R.totals.raters} kishi` : 'Kafedra baholari')}</div></div>
         </div>
         <div class="search"><span class="muted">🔍</span><input id="rsearch" value="${esc(p.q || '')}" placeholder="${t('O\'qituvchini qidirish')}" autocomplete="off"></div>
-        ${filtered.length ? `<div class="list">${filtered.map((x) => resultRow(
-          x, rankOf.get(`${x.subject_key}/${x.key}`),
-          mine && mine.subject_key === x.subject_key && mine.teacher_key === x.key, tab === 'all',
-        )).join('')}</div>` : emptyView('🔍', 'Hech narsa topilmadi')}
-        <p class="footer-note">${t('Foiz — o\'qituvchining o\'quvchilaridan necha foizi ovoz berganini bildiradi. Natijalar har 20 soniyada yangilanadi.')}</p>`;
+        ${filtered.length ? `<div class="list">${filtered.map((x) => resultRow(x, rankOf.get(`${x.subject_key}/${x.key}`), tab === 'all')).join('')}</div>` : emptyView('🔍', 'Hech narsa topilmadi')}
+        <p class="footer-note">${t('O\'qituvchi ustiga bosib batafsil ko\'ring. Tartib baholar soni hisobga olingan vaznli o\'rtacha bo\'yicha. Natijalar har 20 soniyada yangilanadi.')}</p>`;
     },
     mount: async (p, rid) => {
       const inp = document.getElementById('rsearch');
@@ -842,7 +934,6 @@
           if (n) { n.focus(); n.setSelectionRange(pos, pos); }
         }, 250));
       }
-      animateBars();
       if (!S.results || Date.now() - S.results._at > 15000) {
         try {
           await loadResults(true);
@@ -861,6 +952,68 @@
     },
   };
 
+  // ----- O'qituvchi sahifasi -----
+  function distView(dist, count) {
+    return `<div class="dist">${[5, 4, 3, 2, 1].map((n) => {
+      const c = dist[n - 1] || 0;
+      const w = count ? Math.round((c / count) * 100) : 0;
+      return `<div class="dist-row"><span class="dist-n">${n} ★</span><div class="bar ${n >= 4 ? 'ok' : n === 3 ? 'warn' : 'danger'}"><i data-w="${w}"></i></div><span class="dist-c">${c}</span></div>`;
+    }).join('')}</div>`;
+  }
+
+  SCREENS.teacher = {
+    view: (p) => {
+      const D = p.data;
+      const x = findTeacher(p.subject, p.teacher);
+      const s = findSubject(p.subject);
+      if (!x || !s) return emptyView('🤔', 'O\'qituvchi topilmadi');
+      const m = myScore(s.key, x.key);
+      const canRate = S.me.access && S.me.voting.open;
+      const top = `
+        <div class="card confirm-card" style="padding:22px 16px">
+          <div class="avatar" style="width:72px;height:72px;font-size:26px;margin:0 auto">${esc(initials(x.name))}</div>
+          <div class="teacher">${t(x.name)}</div>
+          <div class="muted">${subjectIcon(s.key)} ${t(s.name)}</div>
+        </div>`;
+      if (p.error) return top + errorView(p.error, 'refresh');
+      if (!D) return top + skeleton(2, 120);
+      return `
+        ${top}
+        <div class="card" style="margin-top:10px">
+          <div style="display:flex;align-items:center;gap:16px">
+            <div class="center" style="min-width:96px">
+              <div class="big-avg ${scoreTone(D.count ? D.avg : 0)}-text">${avgText(D.avg, D.count)}</div>
+              ${starsView(D.count ? D.avg : 0, 'sm')}
+              <div class="muted small" style="margin-top:4px">${t(D.count ? `${D.count} ta baho` : 'Hali baho yo\'q')}</div>
+            </div>
+            <div style="flex:1;min-width:0">${distView(D.dist, D.count)}</div>
+          </div>
+          ${D.students ? `<div class="muted small" style="margin-top:12px">👥 ${t(`${D.students} o'quvchidan ${D.count} tasi baholagan (${D.participation}%)`)}</div>` : ''}
+        </div>
+        ${m ? `<div class="note" style="background:var(--ok-soft)"><span>⭐</span><span>${t(`Sizning bahoyingiz: ${m.score} — ${scoreLabel(m.score)}`)}${m.comment ? `<br><span class="muted">“${esc(m.comment)}”</span>` : ''}</span></div>` : ''}
+        ${canRate ? `<button class="btn" style="margin-top:12px" data-act="go" data-to="rate_teacher" data-subject="${esc(s.key)}" data-teacher="${esc(x.key)}">⭐ ${t(m ? 'Bahoni o\'zgartirish' : 'Baholash')}</button>` : ''}
+        ${Array.isArray(D.comments) ? `
+          <div class="section-title">${t(`Izohlar (faqat admin) • ${D.comments.length}`)}</div>
+          ${D.comments.length ? D.comments.map((c) => `
+            <div class="msg">
+              <div class="msg-head"><span class="title small ellipsis" style="font-weight:650">${esc(c.full_name || 'Noma\'lum')}${c.username ? ` <span class="muted">@${esc(c.username)}</span>` : ''}</span>${starsView(c.score, 'sm')}</div>
+              <div class="msg-text">${esc(c.comment)}</div>
+              <div class="msg-meta">${esc(fmtDate(c.updated_at))}</div>
+            </div>`).join('') : emptyView('💬', 'Izohlar yo\'q')}` : ''}`;
+    },
+    mount: async (p, rid) => {
+      animateBars();
+      if (p.data || p.error) return;
+      try {
+        const qs = new URLSearchParams({ subject_key: p.subject, teacher_key: p.teacher });
+        const r = await api(`/api/teacher?${qs}`);
+        if (alive(rid)) { current().params.data = r; render(false, true); }
+      } catch (e) {
+        if (alive(rid)) { current().params.error = e; render(false, true); }
+      }
+    },
+  };
+
   // ----- TOP 10 -----
   SCREENS.top = {
     view: (p) => {
@@ -871,43 +1024,40 @@
           <button class="${tab === 'teachers' ? 'active' : ''}" data-act="tab" data-tab="teachers">👨‍🏫 ${t('O\'qituvchilar')}</button>
           <button class="${tab === 'subjects' ? 'active' : ''}" data-act="tab" data-tab="subjects">🏫 ${t('Kafedralar')}</button>
         </div>`;
-      const head = `<div class="h1">🏆 ${t('TOP 10')}</div><p class="sub">${t('O\'quvchilari ovoz bergan foiz bo\'yicha reyting')}</p>`;
+      const head = `<div class="h1">🏆 ${t('TOP 10')}</div><p class="sub">${t('O\'rtacha baho bo\'yicha reyting')}</p>`;
       if (p.error) return head + seg + errorView(p.error, 'refresh');
       if (!R) return head + seg + skeleton(5, 70);
-      if (!R.total_votes) return head + seg + emptyView('🗳', 'Hali hech kim ovoz bermagan', 'Birinchilardan bo\'lib ovoz bering!');
+      if (!R.totals.ratings) return head + seg + emptyView('⭐', 'Hali hech kim baholamagan', 'Birinchilardan bo\'lib baholang!');
 
       if (tab === 'subjects') {
-        const rows = [...R.subjects].sort((a, b) => (b.avg_percent - a.avg_percent) || (b.votes - a.votes));
+        const rows = R.subjects.filter((s) => s.count).sort((a, b) => (b.avg - a.avg) || (b.count - a.count));
         return `${head}${seg}<div class="list">${rows.map((s, i) => `
-          <div class="res">
+          <button class="res tap" data-act="results-subject" data-tab="${esc(s.key)}" style="width:100%;text-align:left;display:block">
             <div class="res-head">
-              <span class="rank">${i < 3 && s.votes ? MEDALS[i] : i + 1}</span>
+              <span class="rank">${i < 3 ? MEDALS[i] : i + 1}</span>
               <span class="res-name">${subjectIcon(s.key)} ${t(s.name)}</span>
-              <span class="res-pct">${pct(s.avg_percent)}</span>
+              <span class="res-pct ${scoreTone(s.avg)}-text">${s.avg.toFixed(1)}</span>
             </div>
-            <div class="bar"><i data-w="${Math.min(100, s.avg_percent)}"></i></div>
-            <div class="res-meta"><span>${t(plural(s.teachers.length, 'o\'qituvchi o\'rtachasi'))}</span><span>🗳 ${s.votes}</span></div>
-          </div>`).join('')}</div>`;
+            <div style="padding-left:36px">${starsView(s.avg)}</div>
+            <div class="res-meta"><span>${t(`${s.rated_teachers} / ${s.teachers.length} o'qituvchi baholangan`)}</span><span>${t(`${s.count} ta baho`)}</span></div>
+          </button>`).join('')}</div>`;
       }
 
-      const all = [];
-      R.subjects.forEach((s) => s.teachers.forEach((x) => all.push({ ...x, subject_key: s.key, subject_name: s.name })));
-      const top = sortTeachers(all).slice(0, 10);
+      const top = sortTeachers(flatTeachers(R)).filter((x) => x.count > 0).slice(0, 10);
       const pod = (x, i) => (x ? `
-        <div class="pod p${i + 1}">
+        <button class="pod p${i + 1}" data-act="go" data-to="teacher" data-subject="${esc(x.subject_key)}" data-teacher="${esc(x.key)}">
           <div class="medal">${MEDALS[i]}</div>
           <div class="pod-name">${t(x.name)}</div>
-          <div class="pod-pct">${x.students ? pct(x.percent) : '—'}</div>
-          <div class="pod-votes">${t(`${x.votes} ta ovoz`)}</div>
-        </div>` : '<div></div>');
-      const mine = S.me && S.me.my_vote;
+          <div class="pod-pct">${x.avg.toFixed(1)} <span style="color:var(--gold)">★</span></div>
+          <div class="pod-votes">${t(`${x.count} ta baho`)}</div>
+        </button>` : '<div></div>');
       return `
         ${head}${seg}
         <div class="podium">${pod(top[1], 1)}${pod(top[0], 0)}${pod(top[2], 2)}</div>
-        <div class="list">${top.slice(3).map((x, i) => resultRow(x, i + 4, mine && mine.subject_key === x.subject_key && mine.teacher_key === x.key, true)).join('')}</div>`;
+        ${top.length > 3 ? `<div class="list">${top.slice(3).map((x, i) => resultRow(x, i + 4, true)).join('')}</div>` : ''}
+        <p class="footer-note">${t('Kam baho olgan o\'qituvchi tasodifan yuqoriga chiqib qolmasligi uchun tartib baholar sonini ham hisobga oladi.')}</p>`;
     },
     mount: async (p, rid) => {
-      animateBars();
       if (!S.results || Date.now() - S.results._at > 15000) {
         try {
           await loadResults(true);
@@ -1095,7 +1245,7 @@
     ['overview', '📈', 'Umumiy'],
     ['teachers', '👨‍🏫', 'O\'qituvchilar'],
     ['complaints', '📩', 'Murojaatlar'],
-    ['voters', '🗳', 'Ovozlar'],
+    ['scores', '⭐', 'Baholar'],
     ['files', '📥', 'Fayllar'],
   ];
 
@@ -1105,7 +1255,7 @@
       const tab = p.tab || 'overview';
       const chips = `<div class="chips">${ADMIN_TABS.map(([k, i, l]) => `<button class="chip ${tab === k ? 'active' : ''}" data-act="tab" data-tab="${k}">${i} ${t(l)}</button>`).join('')}</div>`;
       const body = (ADMIN_VIEWS[tab] || ADMIN_VIEWS.overview)(p);
-      return `<div class="h1">🛠 ${t('Admin panel')}</div><p class="sub">${t('Ovoz berishni boshqarish va statistika')}</p>${chips}${body}`;
+      return `<div class="h1">🛠 ${t('Admin panel')}</div><p class="sub">${t('Baholash statistikasi va boshqaruv')}</p>${chips}${body}`;
     },
     mount: (p, rid) => {
       if (!S.me.is_admin) return;
@@ -1128,20 +1278,29 @@
     const complaintsTotal = o.complaints.teacher_complaint + o.complaints.suggestion;
     return `
       <div class="stats">
-        <div class="stat"><div class="v">${o.total_votes}</div><div class="l">${t('Jami ovozlar')}</div></div>
-        <div class="stat"><div class="v">${o.today_votes}</div><div class="l">${t('Bugungi ovozlar')}</div></div>
-        <div class="stat"><div class="v">${o.users}</div><div class="l">${t(`Foydalanuvchi • ${o.users_with_access} obunachi`)}</div></div>
+        <div class="stat"><div class="v">${o.totals.ratings ? o.totals.avg.toFixed(2) : '—'}</div><div class="l">${t('O\'rtacha baho')}</div></div>
+        <div class="stat"><div class="v">${o.totals.ratings}</div><div class="l">${t(`Jami baho • bugun ${o.today_ratings}`)}</div></div>
+        <div class="stat"><div class="v">${o.totals.raters}</div><div class="l">${t(`Baholagan • ${o.users} foydalanuvchi`)}</div></div>
         <div class="stat"><div class="v">${complaintsTotal}</div><div class="l">${t(`Murojaat • ${o.complaints.teacher_complaint} shikoyat`)}</div></div>
       </div>
+      ${o.totals.ratings ? `<div class="card" style="margin-top:10px">${distView(o.dist, o.totals.ratings)}</div>` : ''}
+      ${o.low_rated.length ? `
+        <div class="section-title">⚠️ ${t('E\'tibor talab qiladi (o\'rtacha < 3.5)')}</div>
+        <div class="list">${o.low_rated.map((x) => `
+          <button class="row tap" data-act="go" data-to="teacher" data-subject="${esc(x.subject_key)}" data-teacher="${esc(x.teacher_key)}">
+            <span class="icon-box danger">${esc(initials(x.name))}</span>
+            <span class="grow"><div class="title ellipsis">${t(x.name)}</div><div class="desc ellipsis">${t(x.subject_name)} · ${t(`${x.count} ta baho`)}</div></span>
+            <span class="res-pct ${scoreTone(x.avg)}-text">${x.avg.toFixed(1)}</span>
+          </button>`).join('')}</div>` : ''}
       ${o.teachers_without_students ? `
-        <button class="note" style="width:100%;text-align:left" data-act="tab" data-tab="teachers">
-          <span>⚠️</span><span>${t(`${o.teachers_without_students} ta o'qituvchining o'quvchilar soni kiritilmagan — ularning foizi hisoblanmaydi. Kiritish uchun bosing.`)}</span>
+        <button class="note" style="width:100%;text-align:left;background:var(--soft)" data-act="tab" data-tab="teachers">
+          <span>💡</span><span>${t(`${o.teachers_without_students} ta o'qituvchining o'quvchilar soni kiritilmagan — ishtirok foizi hisoblanmaydi. Kiritish uchun bosing.`)}</span>
         </button>` : ''}
-      <div class="section-title">${t('Ovoz berish holati')}</div>
+      <div class="section-title">${t('Baholash holati')}</div>
       <div class="list">
         <div class="row">
           <span class="icon-box ${v.open ? 'ok' : 'danger'}">${v.open ? '🔓' : '🔒'}</span>
-          <span class="grow"><div class="title">${t(v.open ? 'Ochiq' : 'Yopiq')}</div><div class="desc">${t(v.auto_enabled ? 'Avto rejim boshqaryapti' : 'Qo\'lda boshqariladi')}</div></span>
+          <span class="grow"><div class="title">${t(v.open ? 'Baholash ochiq' : 'Baholash yopiq')}</div><div class="desc">${t(v.auto_enabled ? 'Avto rejim boshqaryapti' : 'Qo\'lda boshqariladi')}</div></span>
           <label class="switch"><input type="checkbox" id="sw-open" ${v.open ? 'checked' : ''}><span></span></label>
         </div>
         <div class="row">
@@ -1166,19 +1325,22 @@
           <button class="btn secondary sm" data-act="change-channel">${t('Almashtirish')}</button>
         </div>
       </div>
-      <div class="section-title">${t('So\'nggi 14 kun')}</div>
+      <div class="section-title">${t('So\'nggi 14 kun (yangi baholar)')}</div>
       <div class="card">
         ${o.by_day.length ? `<div class="chart">${o.by_day.map((d) => `
           <div class="col"><i style="height:${Math.max(3, Math.round((d.count / maxDay) * 100))}%"><b>${d.count}</b></i><span>${esc(d.date.slice(8, 10))}</span></div>`).join('')}</div>`
-          : `<div class="muted center small">${t('Hali ovozlar yo\'q')}</div>`}
+          : `<div class="muted center small">${t('Hali baholar yo\'q')}</div>`}
       </div>
       <div class="section-title">${t('Kafedralar')}</div>
       <div class="list">${o.subjects.map((s) => `
-        <div class="res">
-          <div class="res-head"><span class="rank">${subjectIcon(s.key)}</span><span class="res-name">${t(s.name)}</span><span class="res-pct">${pct(s.avg_percent)}</span></div>
-          <div class="bar"><i data-w="${Math.min(100, s.avg_percent)}"></i></div>
-          <div class="res-meta"><span>${t(plural(s.teachers, 'o\'qituvchi'))}</span><span>🗳 ${s.votes}</span></div>
-        </div>`).join('')}</div>`;
+        <button class="res tap" data-act="results-subject" data-tab="${esc(s.key)}" style="width:100%;text-align:left;display:block">
+          <div class="res-head"><span class="rank">${subjectIcon(s.key)}</span><span class="res-name">${t(s.name)}</span><span class="res-pct ${scoreTone(s.count ? s.avg : 0)}-text">${avgText(s.avg, s.count)}</span></div>
+          <div style="padding-left:36px">${starsView(s.count ? s.avg : 0, 'sm')}</div>
+          <div class="res-meta"><span>${t(`${s.rated_teachers} / ${s.teachers} o'qituvchi baholangan`)}</span><span>${t(`${s.count} ta baho`)}</span></div>
+        </button>`).join('')}</div>
+      <div class="section-title" style="color:var(--danger)">${t('Xavfli amallar')}</div>
+      <button class="btn danger" data-act="reset-scores">🗑 ${t('Barcha baholarni o\'chirish')}</button>
+      <p class="muted small" style="margin:8px 4px 0">${t('Yangi davr (masalan, yangi kurs) boshlanganda ishlatiladi. Avval «Fayllar» bo\'limidan backup oling.')}</p>`;
   };
 
   async function loadOverview(rid) {
@@ -1186,7 +1348,7 @@
       const r = await api('/api/admin/overview');
       S.admin.overview = r;
       S.me.voting = r.voting;
-      S.me.total_votes = r.total_votes;
+      S.me.totals = r.totals;
       if (alive(rid)) { current().params.error = null; render(false, true); }
     } catch (e) {
       if (alive(rid)) { current().params.error = e; render(false, true); }
@@ -1323,71 +1485,88 @@
     if (!p.error && (!C || C.filter !== (p.filter || 'all'))) loadComplaints(rid);
   };
 
-  // --- voters ---
-  ADMIN_VIEWS.voters = (p) => {
-    const V = S.admin.voters;
+  // --- baholar ---
+  const scoresKey = (p) => `${p.q || ''}|${p.subject || ''}|${p.score || ''}|${p.with_comment ? 1 : 0}`;
+  ADMIN_VIEWS.scores = (p) => {
+    const V = S.admin.scores;
     const subjects = S.me.subjects;
     const controls = `
-      <div class="search"><span class="muted">🔍</span><input id="vq" value="${esc(p.q || '')}" placeholder="${t('Ism, @username yoki ID')}" autocomplete="off"></div>
-      <select class="select" id="vs" style="margin-bottom:12px">
-        <option value="">${t('Barcha kafedralar')}</option>
-        ${subjects.map((s) => `<option value="${esc(s.key)}" ${p.subject === s.key ? 'selected' : ''}>${t(s.name)}</option>`).join('')}
-      </select>`;
+      <div class="search"><span class="muted">🔍</span><input id="sq" value="${esc(p.q || '')}" placeholder="${t('Ism, @username, ID yoki izoh')}" autocomplete="off"></div>
+      <div class="btn-row" style="margin-bottom:10px">
+        <select class="select" id="ss">
+          <option value="">${t('Barcha kafedralar')}</option>
+          ${subjects.map((s) => `<option value="${esc(s.key)}" ${p.subject === s.key ? 'selected' : ''}>${t(s.name)}</option>`).join('')}
+        </select>
+        <select class="select" id="sc" style="max-width:120px">
+          <option value="">${t('Baho')}</option>
+          ${[5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${String(p.score) === String(n) ? 'selected' : ''}>${n} ★</option>`).join('')}
+        </select>
+      </div>
+      <label class="row" style="padding:0 4px 12px;gap:10px;cursor:pointer" id="lbl-comment">
+        <span class="switch" style="transform:scale(.85);transform-origin:left"><input type="checkbox" id="sw-comment" ${p.with_comment ? 'checked' : ''}><span></span></span>
+        <span>${t('Faqat izohli baholar')}</span>
+      </label>`;
     if (p.error) return controls + errorView(p.error, 'refresh');
-    if (!V || V.key !== votersKey(p)) return controls + skeleton(5, 62);
-    if (!V.items.length) return controls + emptyView('🗳', 'Ovozlar topilmadi');
+    if (!V || V.key !== scoresKey(p)) return controls + skeleton(4, 90);
+    if (!V.items.length) return controls + emptyView('⭐', 'Baholar topilmadi');
     return `${controls}<p class="muted small" style="margin:0 4px 10px">${t(`Topildi: ${V.total} ta`)}</p>
-      <div class="list">${V.items.map((x) => `
-        <div class="row">
-          <span class="avatar" style="width:38px;height:38px;font-size:13px">${esc(initials(x.full_name))}</span>
-          <span class="grow">
-            <div class="title ellipsis">${esc(x.full_name || 'Noma\'lum')} ${x.username ? `<span class="muted small">@${esc(x.username)}</span>` : ''}</div>
-            <div class="desc ellipsis">→ ${t(x.teacher_name)}</div>
-            <div class="desc ellipsis">${t(x.subject_name)} · ${esc(fmtDate(x.voted_at))} · ID ${esc(x.user_id)}</div>
-          </span>
-        </div>`).join('')}</div>
-      ${V.items.length < V.total ? `<button class="btn secondary" style="margin-top:12px" data-act="more-voters">${t('Yana yuklash')}</button>` : ''}`;
+      ${V.items.map((x) => `
+        <div class="msg">
+          <div class="msg-head">
+            <span class="title ellipsis" style="font-weight:650">${esc(x.full_name || 'Noma\'lum')}${x.username ? ` <a href="#" class="small" data-act="link" data-url="https://t.me/${esc(x.username)}">@${esc(x.username)}</a>` : ''}</span>
+            ${starsView(x.score, 'sm')}
+          </div>
+          <div class="small" style="margin-bottom:4px">→ <b>${t(x.teacher_name)}</b> <span class="muted">· ${t(x.subject_name)}</span></div>
+          ${x.comment ? `<div class="msg-text">${esc(x.comment)}</div>` : ''}
+          <div class="msg-meta" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+            <span>${esc(fmtDate(x.updated_at))} · ID ${esc(x.user_id)}</span>
+            <button class="btn danger sm" data-act="del-score" data-uid="${esc(x.user_id)}" data-subject="${esc(x.subject_key)}" data-teacher="${esc(x.teacher_key)}">🗑</button>
+          </div>
+        </div>`).join('')}
+      ${V.items.length < V.total ? `<button class="btn secondary" style="margin-top:12px" data-act="more-scores">${t('Yana yuklash')}</button>` : ''}`;
   };
-  const votersKey = (p) => `${p.q || ''}|${p.subject || ''}`;
 
-  async function loadVoters(rid, append) {
+  async function loadScores(rid, append) {
     const p = current().params;
-    const key = votersKey(p);
-    const offset = append && S.admin.voters ? S.admin.voters.items.length : 0;
+    const key = scoresKey(p);
+    const offset = append && S.admin.scores ? S.admin.scores.items.length : 0;
     try {
-      const qs = new URLSearchParams({ q: p.q || '', subject_key: p.subject || '', offset: String(offset) });
-      const r = await api(`/api/admin/voters?${qs}`);
-      if (votersKey(current().params) !== key) return;
-      const prev = append && S.admin.voters ? S.admin.voters.items : [];
-      S.admin.voters = { key, total: r.total, items: prev.concat(r.items) };
+      const qs = new URLSearchParams({ q: p.q || '', subject_key: p.subject || '', score: p.score || '', with_comment: p.with_comment ? '1' : '', offset: String(offset) });
+      const r = await api(`/api/admin/scores?${qs}`);
+      if (scoresKey(current().params) !== key) return;
+      const prev = append && S.admin.scores ? S.admin.scores.items : [];
+      S.admin.scores = { key, total: r.total, items: prev.concat(r.items) };
       if (alive(rid)) { p.error = null; render(false, true); }
     } catch (e) {
       if (alive(rid)) { p.error = e; render(false, true); }
     }
   }
-  ADMIN_MOUNTS.voters = (p, rid) => {
-    const q = document.getElementById('vq');
-    const sel = document.getElementById('vs');
+  ADMIN_MOUNTS.scores = (p, rid) => {
+    const q = document.getElementById('sq');
+    const change = (patch) => { Object.assign(current().params, patch); S.admin.scores = null; render(false, true); };
     if (q) {
       q.addEventListener('input', debounce(() => {
         const pos = q.selectionStart;
-        current().params.q = q.value.trim();
-        S.admin.voters = null;
-        render(false, true);
-        const n = document.getElementById('vq');
+        change({ q: q.value.trim() });
+        const n = document.getElementById('sq');
         if (n) { n.focus(); n.setSelectionRange(pos, pos); }
       }, 400));
     }
-    if (sel) sel.addEventListener('change', () => { current().params.subject = sel.value; S.admin.voters = null; render(false, true); });
-    const V = S.admin.voters;
-    if (!p.error && (!V || V.key !== votersKey(p))) loadVoters(rid);
+    const ss = document.getElementById('ss');
+    if (ss) ss.addEventListener('change', () => change({ subject: ss.value }));
+    const sc = document.getElementById('sc');
+    if (sc) sc.addEventListener('change', () => change({ score: sc.value }));
+    const sw = document.getElementById('sw-comment');
+    if (sw) sw.addEventListener('change', () => change({ with_comment: sw.checked }));
+    const V = S.admin.scores;
+    if (!p.error && (!V || V.key !== scoresKey(p))) loadScores(rid);
   };
 
   // --- files ---
   const FILES = [
-    ['votes', '🗳', 'Ovozlar', 'Kim kimga ovoz bergani (Excel)'],
-    ['subjects', '🏫', 'Kafedralar natijasi', 'Reyting va foizlar (Excel)'],
-    ['users', '👥', 'Foydalanuvchilar', 'Barcha foydalanuvchilar (Excel)'],
+    ['teacher_ratings', '🏆', 'O\'qituvchilar reytingi', 'O\'rtacha baho, taqsimot, ishtirok (Excel)'],
+    ['scores', '⭐', 'Barcha baholar', 'Kim kimga qanday baho bergani va izohlar (Excel)'],
+    ['users', '👥', 'Foydalanuvchilar', 'Obuna va bergan baholari (Excel)'],
     ['teacher_complaints', '👤', 'Shikoyatlar', 'O\'qituvchilar ustidan (Excel)'],
     ['suggestions', '💡', 'Takliflar', 'Barcha takliflar (Excel)'],
     ['complaints_docx', '📄', 'Murojaatlar hisoboti', 'Word hujjat'],
@@ -1425,10 +1604,6 @@
       p.error = null;
       p.q = '';
       render(false, current().name !== 'admin');
-      if (current().name === 'admin' || current().name === 'results') {
-        const chip = app.querySelector('.chip.active');
-        if (chip) chip.scrollIntoView({ inline: 'center', block: 'nearest', behavior: 'smooth' });
-      }
     },
     filter: (d) => { hap('select'); current().params.filter = d.filter; current().params.error = null; render(false, true); },
     refresh: async () => {
@@ -1437,10 +1612,15 @@
       if (btn) btn.classList.add('spin');
       const cur = current();
       cur.params.error = null;
+      if (cur.name === 'teacher') {
+        cur.params.data = null;
+        render(false, true);
+        return;
+      }
       if (cur.name === 'admin') {
         if ((cur.params.tab || 'overview') === 'overview') S.admin.overview = null;
         if (cur.params.tab === 'complaints') S.admin.complaints = null;
-        if (cur.params.tab === 'voters') S.admin.voters = null;
+        if (cur.params.tab === 'scores') S.admin.scores = null;
         render(false, true);
         return;
       }
@@ -1454,6 +1634,57 @@
       S.script = d.script;
       render(false, true);
       try { await api('/api/settings', { script: d.script }); } catch (e) { S.script = prev; render(false, true); toast(e.message, 'error'); }
+    },
+    'pick-star': (d) => {
+      const p = current().params;
+      const key = `${p.subject}/${p.teacher}`;
+      const dr = S.drafts[key];
+      if (!dr) return;
+      dr.score = Number(d.n);
+      hap('select');
+      document.querySelectorAll('.star-btn').forEach((b) => {
+        const n = Number(b.dataset.n);
+        b.classList.toggle('on', n <= dr.score);
+        b.setAttribute('aria-checked', String(n === dr.score));
+      });
+      const lbl = document.getElementById('star-label');
+      if (lbl) { lbl.textContent = `${dr.score} — ${T(scoreLabel(dr.score))}`; lbl.className = `star-label ${scoreTone(dr.score)} pop`; }
+      const txt = document.getElementById('r-comment');
+      if (txt) txt.placeholder = T(dr.score <= 3 ? 'Nimani yaxshilash kerak? Fikringizni yozing...' : 'Nima yoqdi? Fikringizni yozing...');
+      const m = myScore(p.subject, p.teacher);
+      setMain(m ? '⭐ Bahoni yangilash' : '⭐ Bahoni yuborish', () => submitScore(p.subject, p.teacher), { disabled: dr.comment.length > (S.me.comment_max_length || 500) });
+    },
+    'results-subject': (d) => go('results', { tab: d.tab }),
+    'del-score': async (d) => {
+      if (!(await confirmDialog('Bu baho o\'chirilsinmi?'))) return;
+      try {
+        await api('/api/admin/score_delete', { user_id: Number(d.uid), subject_key: d.subject, teacher_key: d.teacher });
+        const V = S.admin.scores;
+        if (V) {
+          V.items = V.items.filter((x) => !(String(x.user_id) === d.uid && x.subject_key === d.subject && x.teacher_key === d.teacher));
+          V.total = Math.max(0, V.total - 1);
+        }
+        S.admin.overview = null;
+        S.results = null;
+        hap('success');
+        toast('O\'chirildi', 'success');
+        render(false, true);
+      } catch (e) { hap('error'); toast(e.message, 'error'); }
+    },
+    'more-scores': () => loadScores(S.renderId, true),
+    'reset-scores': async () => {
+      if (!(await confirmDialog('Barcha baholar butunlay o\'chiriladi. Bu amalni qaytarib bo\'lmaydi. Davom etamizmi?'))) return;
+      if (!(await confirmDialog('Ishonchingiz komilmi? Avval backup olganingizga ishonch hosil qiling.'))) return;
+      try {
+        await api('/api/admin/reset_scores', { confirm: 'RESET' });
+        S.admin.overview = null;
+        S.admin.scores = null;
+        S.results = null;
+        S.me.my_scores = {};
+        hap('success');
+        toast('Barcha baholar o\'chirildi', 'success');
+        render(false, true);
+      } catch (e) { hap('error'); toast(e.message, 'error'); }
     },
     'change-channel': async () => {
       const cur = (S.admin.overview && S.admin.overview.channel) || S.me.channel;
@@ -1554,7 +1785,6 @@
       } catch (e) { hap('error'); toast(e.message, 'error'); }
     },
     'more-complaints': () => loadComplaints(S.renderId, true),
-    'more-voters': () => loadVoters(S.renderId, true),
     export: async (d, el) => {
       if (el.dataset.loading) return;
       el.dataset.loading = '1';
@@ -1629,12 +1859,14 @@
       app.innerHTML = `<div class="screen" style="padding-top:40px">${errorView(e, 'reload')}</div>`;
       return;
     }
-    const start = (tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+    let start = (tg.initDataUnsafe && tg.initDataUnsafe.start_param) || '';
+    try { start = start || new URLSearchParams(window.location.search).get('screen') || ''; } catch (_) { /* ignore */ }
     if (!S.me.access) S.stack = [{ name: 'gate', params: {} }];
     else S.stack = [{ name: 'home', params: {} }];
     if (start === 'results') S.stack.push({ name: 'results', params: {} });
     else if (start === 'admin' && S.me.is_admin) S.stack.push({ name: 'admin', params: {} });
-    else if (start === 'vote' && S.me.access) S.stack.push({ name: 'vote_subjects', params: {} });
+    else if ((start === 'rate' || start === 'vote') && S.me.access) S.stack.push({ name: 'rate_subjects', params: {} });
+    else if (start === 'my_scores') S.stack.push({ name: 'my_scores', params: {} });
     render();
   }
 
