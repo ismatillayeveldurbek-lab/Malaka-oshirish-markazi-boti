@@ -16,7 +16,7 @@ import logging
 import os
 import time
 from types import ModuleType
-from typing import Any, Optional
+from typing import Optional
 from urllib.parse import parse_qsl
 
 from aiohttp import web
@@ -25,8 +25,8 @@ WEBAPP_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "webapp")
 INIT_DATA_MAX_AGE = int(os.getenv("WEBAPP_INIT_DATA_MAX_AGE", str(24 * 3600)))
 COMPLAINT_TYPES = ("teacher_complaint", "suggestion")
 EXPORT_KINDS = {
-    "votes": "export_votes_to_excel",
-    "subjects": "export_subjects_ranking_to_excel",
+    "scores": "export_scores_to_excel",
+    "teacher_ratings": "export_teacher_ratings_to_excel",
     "users": "export_users_to_excel",
     "teacher_complaints": ("export_complaints_filtered_to_excel", "teacher_complaint"),
     "suggestions": ("export_complaints_filtered_to_excel", "suggestion"),
@@ -157,20 +157,8 @@ def _subjects_payload() -> list[dict]:
     return result
 
 
-def _my_vote(user_id: int) -> Optional[dict]:
-    row = core.execute_query_plain(
-        "SELECT subject_key, teacher_key, voted_at FROM votes WHERE user_id = $1", (user_id,), fetch="one"
-    )
-    if not row:
-        return None
-    skey = core.normalize_subject_key(row[0])
-    return {
-        "subject_key": skey,
-        "teacher_key": row[1],
-        "subject_name": core.get_subject_name(skey),
-        "teacher_name": core.get_teacher_name(skey, row[1]),
-        "voted_at": row[2] or "",
-    }
+def _score_key(subject_key: str, teacher_key: str) -> str:
+    return f"{subject_key}/{teacher_key}"
 
 
 def _channel_payload() -> dict:
@@ -203,31 +191,39 @@ def _me_payload(user: dict) -> dict:
         "script": core.get_user_script(uid),
         "is_admin": core.is_admin(uid),
         "access": core.has_access(uid),
-        "my_vote": _my_vote(uid),
+        "my_scores": core.get_user_scores(uid),
         "voting": _voting_state(),
-        "total_votes": core.get_total_votes(),
+        "totals": core.get_score_totals(),
         "subjects": _subjects_payload(),
         "channel": _channel_payload(),
         "complaint_max_length": core.COMPLAINT_MAX_LENGTH,
+        "comment_max_length": core.SCORE_COMMENT_MAX_LENGTH,
+        "score_labels": core.SCORE_LABELS,
     }
 
 
 def _results_payload() -> dict:
-    counts = core.get_vote_counts_map()
+    stats = core.get_score_stats()
+    totals = core.get_score_totals()
     subjects = []
     for s in _subjects_payload():
-        votes_sum = 0
+        s_count, s_sum = 0, 0
+        s_dist = [0, 0, 0, 0, 0]
         for t in s["teachers"]:
-            v = int(counts.get((s["key"], t["key"]), 0))
-            votes_sum += v
-            t["votes"] = v
-            t["percent"] = round(core.get_vote_percent(v, t["students"]), 2) if t["students"] else 0.0
-        s["votes"] = votes_sum
-        percents = [t["percent"] for t in s["teachers"]]
-        s["avg_percent"] = round(sum(percents) / len(percents), 2) if percents else 0.0
+            st = stats.get((s["key"], t["key"]))
+            t.update(core.teacher_score_summary(st, totals["avg"]))
+            t["participation"] = round(t["count"] / t["students"] * 100, 1) if t["students"] else None
+            if st:
+                s_count += st["count"]
+                s_sum += st["sum"]
+                s_dist = [a + b for a, b in zip(s_dist, st["dist"])]
+        s["count"] = s_count
+        s["avg"] = round(s_sum / s_count, 2) if s_count else 0.0
+        s["dist"] = s_dist
+        s["rated_teachers"] = sum(1 for t in s["teachers"] if t["count"])
         subjects.append(s)
     return {
-        "total_votes": core.get_total_votes(),
+        "totals": totals,
         "voting": _voting_state(),
         "subjects": subjects,
         "updated_at": core.uz_now().strftime("%H:%M:%S"),
@@ -270,8 +266,8 @@ def _admin_overview() -> dict:
     ) or []
     day_rows = core.execute_query_plain(
         """
-        SELECT SUBSTRING(voted_at FROM 1 FOR 10) AS d, COUNT(*)
-        FROM votes WHERE voted_at IS NOT NULL
+        SELECT SUBSTRING(created_at FROM 1 FOR 10) AS d, COUNT(*)
+        FROM teacher_scores WHERE created_at IS NOT NULL
         GROUP BY d ORDER BY d DESC LIMIT 14
         """,
         fetch="all",
@@ -280,10 +276,20 @@ def _admin_overview() -> dict:
     by_day = [{"date": d, "count": int(c)} for d, c in reversed(day_rows)]
     complaints = {ctype: int(c) for ctype, c in complaint_rows}
     results = _results_payload()
+    all_dist = [0, 0, 0, 0, 0]
+    for s in results["subjects"]:
+        all_dist = [a + b for a, b in zip(all_dist, s["dist"])]
     teachers_without_students = sum(1 for s in results["subjects"] for t in s["teachers"] if not t["students"])
+    low = sorted(
+        ({"subject_key": s["key"], "teacher_key": t["key"], "name": t["name"], "subject_name": s["name"],
+          "avg": t["avg"], "count": t["count"]}
+         for s in results["subjects"] for t in s["teachers"] if t["count"] >= 3 and t["avg"] < 3.5),
+        key=lambda x: (x["avg"], -x["count"]),
+    )[:5]
     return {
-        "total_votes": results["total_votes"],
-        "today_votes": next((d["count"] for d in by_day if d["date"] == today), 0),
+        "totals": results["totals"],
+        "today_ratings": next((d["count"] for d in by_day if d["date"] == today), 0),
+        "dist": all_dist,
         "users": int(users_row[0] or 0) if users_row else 0,
         "users_with_access": int(users_row[1] or 0) if users_row else 0,
         "complaints": {
@@ -293,9 +299,11 @@ def _admin_overview() -> dict:
         "by_day": by_day,
         "voting": results["voting"],
         "subjects": [
-            {"key": s["key"], "name": s["name"], "votes": s["votes"], "avg_percent": s["avg_percent"], "teachers": len(s["teachers"])}
+            {"key": s["key"], "name": s["name"], "count": s["count"], "avg": s["avg"],
+             "teachers": len(s["teachers"]), "rated_teachers": s["rated_teachers"]}
             for s in results["subjects"]
         ],
+        "low_rated": low,
         "teachers_without_students": teachers_without_students,
         "channel": _channel_payload(),
     }
@@ -320,40 +328,81 @@ def _admin_complaints(ctype: str, offset: int) -> dict:
     return {"items": [_complaint_row(r) for r in rows], "total": int(total[0] or 0) if total else 0}
 
 
-def _admin_voters(q: str, subject_key: str, teacher_key: str, offset: int) -> dict:
+def _admin_scores(q: str, subject_key: str, teacher_key: str, score: int, with_comment: bool, offset: int) -> dict:
     conditions, params = [], []
     if q:
         params.append(f"%{q}%")
         i = len(params)
-        conditions.append(f"(full_name ILIKE ${i} OR username ILIKE ${i} OR CAST(user_id AS TEXT) LIKE ${i})")
+        conditions.append(f"(full_name ILIKE ${i} OR username ILIKE ${i} OR comment ILIKE ${i} OR CAST(user_id AS TEXT) LIKE ${i})")
     if subject_key:
         params.append(core.normalize_subject_key(subject_key))
         conditions.append(f"subject_key = ${len(params)}")
     if teacher_key:
         params.append(teacher_key)
         conditions.append(f"teacher_key = ${len(params)}")
+    if score in (1, 2, 3, 4, 5):
+        params.append(score)
+        conditions.append(f"score = ${len(params)}")
+    if with_comment:
+        conditions.append("COALESCE(comment, '') <> ''")
     where = ("WHERE " + " AND ".join(conditions)) if conditions else ""
     n = len(params)
     rows = core.execute_query_plain(
         f"""
-        SELECT user_id, full_name, username, subject_key, teacher_key, voted_at
-        FROM votes {where} ORDER BY voted_at DESC NULLS LAST LIMIT ${n + 1} OFFSET ${n + 2}
+        SELECT user_id, full_name, username, subject_key, teacher_key, score, comment, updated_at
+        FROM teacher_scores {where} ORDER BY updated_at DESC NULLS LAST LIMIT ${n + 1} OFFSET ${n + 2}
         """,
         tuple(params) + (50, offset), fetch="all",
     ) or []
-    total = core.execute_query_plain(f"SELECT COUNT(*) FROM votes {where}", tuple(params), fetch="one")
+    total = core.execute_query_plain(f"SELECT COUNT(*) FROM teacher_scores {where}", tuple(params), fetch="one")
     items = []
-    for uid, full_name, username, skey, tkey, voted_at in rows:
-        skey = core.normalize_subject_key(skey)
+    for uid, full_name, username, sk, tk, sc, comment, updated_at in rows:
         items.append({
             "user_id": uid,
             "full_name": full_name or "",
             "username": username or "",
-            "subject_name": core.get_subject_name(skey),
-            "teacher_name": core.get_teacher_name(skey, tkey),
-            "voted_at": voted_at or "",
+            "subject_key": sk,
+            "teacher_key": tk,
+            "subject_name": core.get_subject_name(sk),
+            "teacher_name": core.get_teacher_name(sk, tk),
+            "score": int(sc),
+            "comment": comment or "",
+            "updated_at": updated_at or "",
         })
     return {"items": items, "total": int(total[0] or 0) if total else 0}
+
+
+def _teacher_detail(subject_key: str, teacher_key: str, with_comments: bool) -> dict:
+    subjects = core.get_subjects_from_db()
+    if subject_key not in subjects or teacher_key not in subjects[subject_key].get("teachers", {}):
+        raise ApiError(404, "not_found", "O'qituvchi topilmadi.")
+    totals = core.get_score_totals()
+    st = core.get_score_stats().get((subject_key, teacher_key))
+    summary = core.teacher_score_summary(st, totals["avg"])
+    students = core.get_teacher_student_count(subject_key, teacher_key)
+    result = {
+        "subject_key": subject_key,
+        "teacher_key": teacher_key,
+        "name": core.get_teacher_name(subject_key, teacher_key),
+        "subject_name": core.get_subject_name(subject_key),
+        "students": students,
+        "participation": round(summary["count"] / students * 100, 1) if students else None,
+        **summary,
+    }
+    if with_comments:
+        rows = core.execute_query_plain(
+            """
+            SELECT full_name, username, score, comment, updated_at FROM teacher_scores
+            WHERE subject_key = $1 AND teacher_key = $2 AND COALESCE(comment, '') <> ''
+            ORDER BY updated_at DESC NULLS LAST LIMIT 100
+            """,
+            (subject_key, teacher_key), fetch="all",
+        ) or []
+        result["comments"] = [
+            {"full_name": fn or "", "username": un or "", "score": int(sc), "comment": cm or "", "updated_at": ua or ""}
+            for fn, un, sc, cm, ua in rows
+        ]
+    return result
 
 
 # =========================
@@ -380,36 +429,54 @@ async def api_check_subscription(request: web.Request) -> web.Response:
     return ok({"access": access})
 
 
-async def api_vote(request: web.Request) -> web.Response:
+async def api_rate(request: web.Request) -> web.Response:
     user = _user_from_request(request)
     uid = user["id"]
     body = await _json_body(request)
     subject_key = core.normalize_subject_key(str(body.get("subject_key", "")))
     teacher_key = str(body.get("teacher_key", ""))
+    comment = str(body.get("comment", "") or "").strip()
+    try:
+        score = int(body.get("score", 0))
+    except (TypeError, ValueError):
+        score = 0
 
-    if not await core.refresh_access_from_channel(uid):
-        raise ApiError(403, "not_subscribed", "Avval Telegram kanalga obuna bo'ling.")
-    if not await _run(core.is_voting_open):
-        raise ApiError(409, "closed", "Ovoz berish hozircha yopilgan.")
-    if await _run(core.has_voted, uid):
-        raise ApiError(409, "already_voted", "Siz allaqachon ovoz bergansiz.")
+    if score not in (1, 2, 3, 4, 5):
+        raise ApiError(400, "invalid_score", "Bahoni 1 dan 5 gacha tanlang.")
+    if len(comment) > core.SCORE_COMMENT_MAX_LENGTH:
+        raise ApiError(400, "too_long", f"Izoh {core.SCORE_COMMENT_MAX_LENGTH} belgidan oshmasin.")
     subjects = await _run(core.get_subjects_from_db)
     if subject_key not in subjects or teacher_key not in subjects[subject_key].get("teachers", {}):
         raise ApiError(400, "invalid", "Noto'g'ri tanlov.")
+    if not await _run(core.is_rating_open):
+        raise ApiError(409, "closed", "Baholash hozircha yopilgan.")
+    if not await core.refresh_access_from_channel(uid):
+        raise ApiError(403, "not_subscribed", "Avval Telegram kanalga obuna bo'ling.")
 
     async with core.db_lock:
-        saved = await _run(
-            core.save_vote,
+        await _run(
+            core.save_score,
             user_id=uid,
             full_name=_full_name(user),
             username=user.get("username") or "",
             subject_key=subject_key,
             teacher_key=teacher_key,
+            score=score,
+            comment=comment,
         )
-    if not saved:
-        raise ApiError(409, "already_voted", "Siz allaqachon ovoz bergansiz.")
-    logging.info("WEBAPP vote saved user=%s %s/%s", uid, subject_key, teacher_key)
-    return ok({"my_vote": await _run(_my_vote, uid), "total_votes": await _run(core.get_total_votes)})
+    logging.info("WEBAPP score saved user=%s %s/%s score=%s", uid, subject_key, teacher_key, score)
+    return ok({
+        "my_scores": await _run(core.get_user_scores, uid),
+        "totals": await _run(core.get_score_totals),
+    })
+
+
+async def api_teacher(request: web.Request) -> web.Response:
+    user = _user_from_request(request)
+    subject_key = core.normalize_subject_key(request.query.get("subject_key", ""))
+    teacher_key = request.query.get("teacher_key", "")
+    is_admin = await _run(core.is_admin, user["id"])
+    return ok(await _run(_teacher_detail, subject_key, teacher_key, is_admin))
 
 
 async def api_results(request: web.Request) -> web.Response:
@@ -532,13 +599,43 @@ async def api_admin_complaint_delete(request: web.Request) -> web.Response:
     return ok()
 
 
-async def api_admin_voters(request: web.Request) -> web.Response:
+async def api_admin_scores(request: web.Request) -> web.Response:
     require_admin(_user_from_request(request))
     q = request.query.get("q", "").strip()[:64]
     offset = max(0, int(request.query.get("offset", "0") or 0))
+    try:
+        score = int(request.query.get("score", "0") or 0)
+    except ValueError:
+        score = 0
     return ok(await _run(
-        _admin_voters, q, request.query.get("subject_key", ""), request.query.get("teacher_key", ""), offset
+        _admin_scores, q, request.query.get("subject_key", ""), request.query.get("teacher_key", ""),
+        score, request.query.get("with_comment") == "1", offset,
     ))
+
+
+async def api_admin_score_delete(request: web.Request) -> web.Response:
+    require_admin(_user_from_request(request))
+    body = await _json_body(request)
+    try:
+        uid = int(body.get("user_id", 0))
+    except (TypeError, ValueError):
+        raise ApiError(400, "invalid", "Noto'g'ri so'rov.")
+    async with core.db_lock:
+        n = await _run(core.delete_score, uid, str(body.get("subject_key", "")), str(body.get("teacher_key", "")))
+    if not n:
+        raise ApiError(404, "not_found", "Baho topilmadi.")
+    return ok()
+
+
+async def api_admin_reset_scores(request: web.Request) -> web.Response:
+    require_admin(_user_from_request(request))
+    body = await _json_body(request)
+    if body.get("confirm") != "RESET":
+        raise ApiError(400, "confirm_required", "Tasdiqlash talab qilinadi.")
+    async with core.db_lock:
+        await _run(core.reset_scores)
+    logging.warning("Barcha baholar o'chirildi (admin)")
+    return ok()
 
 
 async def api_admin_teacher(request: web.Request) -> web.Response:
@@ -655,7 +752,8 @@ def create_web_app(core_module: ModuleType, bot_username: str = "") -> web.Appli
     app.router.add_get("/api/public", api_public)
     app.router.add_get("/api/me", api_me)
     app.router.add_post("/api/check_subscription", api_check_subscription)
-    app.router.add_post("/api/vote", api_vote)
+    app.router.add_post("/api/rate", api_rate)
+    app.router.add_get("/api/teacher", api_teacher)
     app.router.add_get("/api/results", api_results)
     app.router.add_post("/api/complaint", api_complaint)
     app.router.add_get("/api/my_complaints", api_my_complaints)
@@ -666,7 +764,9 @@ def create_web_app(core_module: ModuleType, bot_username: str = "") -> web.Appli
     app.router.add_post("/api/admin/channel", api_admin_channel)
     app.router.add_get("/api/admin/complaints", api_admin_complaints)
     app.router.add_post("/api/admin/complaint_delete", api_admin_complaint_delete)
-    app.router.add_get("/api/admin/voters", api_admin_voters)
+    app.router.add_get("/api/admin/scores", api_admin_scores)
+    app.router.add_post("/api/admin/score_delete", api_admin_score_delete)
+    app.router.add_post("/api/admin/reset_scores", api_admin_reset_scores)
     app.router.add_post("/api/admin/teacher", api_admin_teacher)
     app.router.add_post("/api/admin/export", api_admin_export)
     return app
