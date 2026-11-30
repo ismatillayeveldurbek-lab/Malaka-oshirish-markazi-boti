@@ -332,6 +332,71 @@
     });
   }
 
+  // ---------- tanlash paneli (native <select> o'rniga) ----------
+  const CHECK_SVG = '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+  const CHEVRON_SVG = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg>';
+
+  function pickerField({ act, label, value, placeholder, icon, disabled, data }) {
+    const attrs = Object.entries(data || {}).map(([k, v]) => `data-${k}="${esc(v)}"`).join(' ');
+    return `<button type="button" class="picker ${value ? '' : 'empty'}" data-act="${act}" ${attrs} ${disabled ? 'disabled' : ''} aria-haspopup="dialog">
+      ${icon ? `<span class="picker-icon">${icon}</span>` : ''}
+      <span class="picker-text">${label ? `<span class="picker-label">${t(label)}</span>` : ''}<span class="picker-value">${value ? t(value) : t(placeholder || 'Tanlang')}</span></span>
+      <span class="picker-chev">${CHEVRON_SVG}</span>
+    </button>`;
+  }
+
+  function sheetPick({ title, items, value, searchPlaceholder }) {
+    return new Promise((resolve) => {
+      const withSearch = items.length > 7;
+      sheetRoot.innerHTML = `
+        <div class="sheet-backdrop" data-close>
+          <div class="sheet pick-sheet" role="dialog" aria-modal="true" aria-label="${t(title)}">
+            <div class="grip"></div>
+            <div class="pick-head">
+              <div class="h2" style="margin:0">${t(title)}</div>
+              <button class="icon-btn" data-pick-close aria-label="${t('Yopish')}">✕</button>
+            </div>
+            ${withSearch ? `<div class="search pick-search"><span class="muted">🔍</span><input id="pick-q" placeholder="${t(searchPlaceholder || 'Qidirish')}" autocomplete="off"></div>` : ''}
+            <div class="pick-list" role="listbox">
+              ${items.map((it, i) => `
+                <button class="pick-row ${String(it.value) === String(value) ? 'selected' : ''}" data-i="${i}" role="option" aria-selected="${String(it.value) === String(value)}" data-name="${esc(norm(`${it.label} ${T(it.label)}`))}">
+                  ${it.icon ? `<span class="pick-icon">${it.icon}</span>` : ''}
+                  <span class="pick-text"><span class="pick-title">${it.raw ? it.label : t(it.label)}</span>${it.desc ? `<span class="pick-desc">${t(it.desc)}</span>` : ''}</span>
+                  <span class="pick-check">${CHECK_SVG}</span>
+                </button>`).join('')}
+              <div class="pick-empty" style="display:none">${t('Hech narsa topilmadi')}</div>
+            </div>
+          </div>
+        </div>`;
+      const done = (v) => { closeSheet(); resolve(v); };
+      S.sheetCancel = () => done(undefined);
+      sheetRoot.querySelectorAll('.pick-row').forEach((el) => {
+        el.onclick = () => {
+          hap('select');
+          el.classList.add('tapped');
+          setTimeout(() => done(items[Number(el.dataset.i)].value), 120);
+        };
+      });
+      sheetRoot.querySelector('[data-pick-close]').onclick = () => done(undefined);
+      sheetRoot.querySelector('.sheet-backdrop').onclick = (e) => { if (e.target.hasAttribute('data-close')) done(undefined); };
+      const q = sheetRoot.querySelector('#pick-q');
+      if (q) {
+        q.addEventListener('input', () => {
+          const needle = norm(q.value.trim());
+          let shown = 0;
+          sheetRoot.querySelectorAll('.pick-row').forEach((r) => {
+            const hit = !needle || r.dataset.name.includes(needle);
+            r.style.display = hit ? '' : 'none';
+            if (hit) shown++;
+          });
+          sheetRoot.querySelector('.pick-empty').style.display = shown ? 'none' : '';
+        });
+      }
+      const sel = sheetRoot.querySelector('.pick-row.selected');
+      if (sel) sel.scrollIntoView({ block: 'center' });
+    });
+  }
+
   // ---------- to'liq ekran ----------
   const FS_KEY = 'pmm_fullscreen';
   const tgFs = () => !!(tg && initData && ver('8.0') && typeof tg.requestFullscreen === 'function');
@@ -1134,18 +1199,10 @@
         <p class="sub">${isT ? t('Shikoyatingiz maxfiy saqlanadi va faqat adminlarga yetkaziladi.') : t('Taklifingizni batafsil yozing.')}</p>
         ${isT ? `
           <div class="field">
-            <label>${t('Kafedra')}</label>
-            <select class="select" id="f-subject">
-              <option value="">${t('— Kafedrani tanlang —')}</option>
-              ${S.me.subjects.map((s) => `<option value="${esc(s.key)}" ${s.key === d.subject ? 'selected' : ''}>${t(s.name)}</option>`).join('')}
-            </select>
+            ${pickerField({ act: 'pick-complaint-subject', label: 'Kafedra', value: subj ? subj.name : '', placeholder: 'Kafedrani tanlang', icon: subj ? subjectIcon(subj.key) : '🏫' })}
           </div>
           <div class="field">
-            <label>${t('O\'qituvchi')}</label>
-            <select class="select" id="f-teacher" ${subj ? '' : 'disabled'}>
-              <option value="">${t(subj ? '— O\'qituvchini tanlang —' : 'Avval kafedrani tanlang')}</option>
-              ${subj ? subj.teachers.map((x) => `<option value="${esc(x.key)}" ${x.key === d.teacher ? 'selected' : ''}>${t(x.name)}</option>`).join('') : ''}
-            </select>
+            ${pickerField({ act: 'pick-complaint-teacher', label: 'O\'qituvchi', value: (findTeacher(d.subject, d.teacher) || {}).name || '', placeholder: subj ? 'O\'qituvchini tanlang' : 'Avval kafedrani tanlang', icon: d.teacher ? esc(initials((findTeacher(d.subject, d.teacher) || {}).name)) : '👤', disabled: !subj })}
           </div>` : ''}
         <div class="field">
           <label>${t('Xabar matni')}</label>
@@ -1167,14 +1224,6 @@
         counter.classList.toggle('over', d.text.length > max);
         refreshMain();
       });
-      if (isT) {
-        document.getElementById('f-subject').addEventListener('change', (e) => {
-          d.subject = e.target.value; d.teacher = ''; hap('select'); render(false, true);
-        });
-        document.getElementById('f-teacher').addEventListener('change', (e) => {
-          d.teacher = e.target.value; hap('select'); refreshMain();
-        });
-      }
       refreshMain();
     },
   };
@@ -1492,15 +1541,9 @@
     const subjects = S.me.subjects;
     const controls = `
       <div class="search"><span class="muted">🔍</span><input id="sq" value="${esc(p.q || '')}" placeholder="${t('Ism, @username, ID yoki izoh')}" autocomplete="off"></div>
-      <div class="btn-row" style="margin-bottom:10px">
-        <select class="select" id="ss">
-          <option value="">${t('Barcha kafedralar')}</option>
-          ${subjects.map((s) => `<option value="${esc(s.key)}" ${p.subject === s.key ? 'selected' : ''}>${t(s.name)}</option>`).join('')}
-        </select>
-        <select class="select" id="sc" style="max-width:120px">
-          <option value="">${t('Baho')}</option>
-          ${[5, 4, 3, 2, 1].map((n) => `<option value="${n}" ${String(p.score) === String(n) ? 'selected' : ''}>${n} ★</option>`).join('')}
-        </select>
+      <div class="picker-row" style="margin-bottom:10px">
+        ${pickerField({ act: 'pick-score-subject', value: p.subject ? (findSubject(p.subject) || {}).name : 'Barcha kafedralar', icon: p.subject ? subjectIcon(p.subject) : '🏫' })}
+        ${pickerField({ act: 'pick-score-value', value: p.score ? `${p.score} ★` : 'Baho', icon: '⭐' })}
       </div>
       <label class="row" style="padding:0 4px 12px;gap:10px;cursor:pointer" id="lbl-comment">
         <span class="switch" style="transform:scale(.85);transform-origin:left"><input type="checkbox" id="sw-comment" ${p.with_comment ? 'checked' : ''}><span></span></span>
@@ -1552,10 +1595,6 @@
         if (n) { n.focus(); n.setSelectionRange(pos, pos); }
       }, 400));
     }
-    const ss = document.getElementById('ss');
-    if (ss) ss.addEventListener('change', () => change({ subject: ss.value }));
-    const sc = document.getElementById('sc');
-    if (sc) sc.addEventListener('change', () => change({ score: sc.value }));
     const sw = document.getElementById('sw-comment');
     if (sw) sw.addEventListener('change', () => change({ with_comment: sw.checked }));
     const V = S.admin.scores;
@@ -1655,6 +1694,61 @@
       setMain(m ? '⭐ Bahoni yangilash' : '⭐ Bahoni yuborish', () => submitScore(p.subject, p.teacher), { disabled: dr.comment.length > (S.me.comment_max_length || 500) });
     },
     'results-subject': (d) => go('results', { tab: d.tab }),
+    'pick-complaint-subject': async () => {
+      const d = S.drafts.teacher_complaint;
+      if (!d) return;
+      hap('light');
+      const v = await sheetPick({
+        title: 'Kafedrani tanlang',
+        value: d.subject,
+        items: S.me.subjects.map((s) => ({ value: s.key, label: s.name, desc: `${s.teachers.length} ta o'qituvchi`, icon: subjectIcon(s.key) })),
+      });
+      if (v === undefined) return;
+      if (v !== d.subject) { d.subject = v; d.teacher = ''; }
+      render(false, true);
+      if (!d.teacher) setTimeout(() => ACTIONS['pick-complaint-teacher'](), 180);
+    },
+    'pick-complaint-teacher': async () => {
+      const d = S.drafts.teacher_complaint;
+      const subj = d && findSubject(d.subject);
+      if (!subj) return;
+      hap('light');
+      const v = await sheetPick({
+        title: 'O\'qituvchini tanlang',
+        value: d.teacher,
+        searchPlaceholder: 'Ism bo\'yicha qidirish',
+        items: subj.teachers.map((x) => ({ value: x.key, label: x.name, icon: `<span class="pick-avatar">${esc(initials(x.name))}</span>` })),
+      });
+      if (v === undefined) return;
+      d.teacher = v;
+      render(false, true);
+    },
+    'pick-score-subject': async () => {
+      const p = current().params;
+      const v = await sheetPick({
+        title: 'Kafedra bo\'yicha filtr',
+        value: p.subject || '',
+        items: [{ value: '', label: 'Barcha kafedralar', icon: '🏫' }].concat(S.me.subjects.map((s) => ({ value: s.key, label: s.name, icon: subjectIcon(s.key) }))),
+      });
+      if (v === undefined || v === (p.subject || '')) return;
+      p.subject = v;
+      S.admin.scores = null;
+      render(false, true);
+    },
+    'pick-score-value': async () => {
+      const p = current().params;
+      const v = await sheetPick({
+        title: 'Baho bo\'yicha filtr',
+        value: p.score || '',
+        items: [{ value: '', label: 'Barcha baholar', icon: '⭐' }].concat([5, 4, 3, 2, 1].map((n) => ({
+          value: String(n), raw: true, label: `${starsView(n, 'sm')} <span style="margin-left:6px">${esc(n)} — ${t(scoreLabel(n))}</span>`,
+        }))),
+      });
+      if (v === undefined || String(v) === String(p.score || '')) return;
+      p.score = v;
+      S.admin.scores = null;
+      render(false, true);
+    },
     'del-score': async (d) => {
       if (!(await confirmDialog('Bu baho o\'chirilsinmi?'))) return;
       try {
